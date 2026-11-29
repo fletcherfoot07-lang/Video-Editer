@@ -12,8 +12,8 @@ render() {  # name style clips...
 }
 C=clips;     render edit1_red_phonk       phonk     $C/C7923.MP4 $C/C7925.MP4 $C/C7929.MP4 $C/C7931.MP4 $C/C7921.MP4 &
 C=clips_new; render edit2_white_house     house     $C/C7935.MP4 $C/C8032.MP4 $C/C7936.MP4 $C/C8033.MP4 $C/C8034.MP4 $C/C7934.MP4 &
-C=clips_3;   render edit3_black_trap      trap      $C/C7959.MP4 $C/C7965.MP4 $C/C7960.MP4 $C/C7961.MP4 $C/C7967.MP4 $C/C7963.MP4 $C/C7968.MP4 $C/C7958.MP4 &
+C=clips_3;   render edit3_black_driftphonk driftphonk $C/C7959.MP4 $C/C7965.MP4 $C/C7960.MP4 $C/C7961.MP4 $C/C7967.MP4 $C/C7963.MP4 $C/C7968.MP4 $C/C7958.MP4 &
 wait
-C=clips_4;   render edit4_green_dnb       dnb       $C/C7946.MP4 $C/C7950.MP4 $C/C7947.MP4 $C/C7952.MP4 $C/C7948.MP4 $C/C7953.MP4 $C/C7954.MP4 $C/C7945.MP4 &
+C=clips_4;   render edit4_green_hardtechno hardtechno $C/C7946.MP4 $C/C7950.MP4 $C/C7947.MP4 $C/C7952.MP4 $C/C7948.MP4 $C/C7953.MP4 $C/C7954.MP4 $C/C7945.MP4 &
 C=clips_5;   render edit5_blue_cinematic  cinematic $C/C7991.MP4 $C/C8002.MP4 $C/C7992.MP4 $C/C7994.MP4 $C/C8000.MP4 $C/C8007.MP4 $C/C7993.MP4 $C/C7995.MP4 $C/C8004.MP4 $C/C7998.MP4 $C/C7996.MP4 $C/C7989.MP4 &
 wait

@@ -380,7 +380,54 @@ def cinematic(length):
     return T, T.cuts(1)
 
 
-STYLES = dict(phonk=phonk, house=house, trap=trap, dnb=dnb, cinematic=cinematic)
+def driftphonk(length):
+    """Fast drift phonk: kick + distorted 808 on every beat, 16th cowbell riff."""
+    T = Track(155, length)
+    root = 41                                              # F
+    riff = [12, 12, 15, 12, 19, 12, 17, 15, 12, 12, 15, 19, 22, 19, 17, 15]
+    prog = [0, 0, -2, 3]
+    for at, s in T.steps(0, length):
+        post = at >= T.hero
+        bar = int(at / (T.beat * 4))
+        r = root + prog[bar % 4]
+        if s % 4 == 0:
+            T.add("drums", kick(1.8 if post else 1.4), at)
+            T.add("bass", bass808(r - 12, T.beat * 0.95, drive=5 if post else 4), at, 0.9)
+        if s in (4, 12):
+            T.add("drums", clap(), at, 1.0)
+            T.add("drums", snare(0.2), at, 0.5)
+        T.add("drums", hat(), at, 0.9 if s % 2 == 0 else 0.5)
+        if post and s % 4 == 2:
+            T.add("drums", hat(True), at, 0.7)
+        T.add("music", cowbell(r + 24 + riff[s] - 12, 0.18), at, 0.9 if s % 2 == 0 else 0.6)
+    T.transition(stop_beats=0.5)
+    return T, T.cuts(1)
+
+
+def hardtechno(length):
+    """Hard techno: pounding kick every beat, rolling offbeat bass, acid line."""
+    T = Track(150, length)
+    root = 33                                              # A
+    acid = [0, 0, 12, 0, 3, 0, 15, 0, 0, 7, 0, 12, 10, 0, 3, 5]
+    for at, s in T.steps(0, length):
+        post = at >= T.hero
+        prog = min(at / T.hero, 1.0)
+        if s % 4 == 0:
+            T.add("drums", kick(2.2), at, 1.0)
+        if s % 4 in (1, 2, 3):                             # rolling rumble bass
+            T.add("bass", pluck(root, T.step * 0.9, 300) * 4, at, 0.8 if s % 4 == 2 else 0.5)
+        if s % 4 == 2:
+            T.add("drums", hat(True), at, 1.0)
+        T.add("drums", hat(), at, 0.6)
+        if s in (4, 12):
+            T.add("drums", clap(), at, 0.9)
+        fc = 3500 if post else 500 + 2500 * prog         # acid filter opens up
+        T.add("music", pluck(root + 24 + acid[s], T.step * 0.95, fc) * 2.2, at, 0.9)
+    T.transition(stop_beats=0.5)
+    return T, T.cuts(1)
+
+
+STYLES = dict(driftphonk=driftphonk, hardtechno=hardtechno, phonk=phonk, house=house, trap=trap, dnb=dnb, cinematic=cinematic)
 
 
 def main():
