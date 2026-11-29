@@ -153,6 +153,8 @@ def main():
     ap.add_argument("--max-speed", type=float, default=3.5)
     ap.add_argument("--punch", type=float, default=0.06)
     ap.add_argument("--width", type=int, default=W)
+    ap.add_argument("--end", type=float, default=None,
+                    help="total length in seconds when using --cuts (default: reference end)")
     ap.add_argument("--grade", action="store_true",
                     help="slightly darker exposure, more contrast and saturation")
     a = ap.parse_args()
@@ -182,7 +184,7 @@ def main():
         src_fps, _ = probe(clip)
         if hero:
             if cuts and k >= len(cuts):   # hero runs to the reference's end point
-                n_out = max(int(round(REFERENCE_END * FPS)) - total, 30)
+                n_out = max(int(round((a.end or REFERENCE_END) * FPS)) - total, 30)
             else:
                 n_out = int(round(a.hero_seconds * FPS))
             speeds = hero_curve(n_out, a.max_speed, 0.3)
