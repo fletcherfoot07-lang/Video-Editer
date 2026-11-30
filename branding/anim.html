@@ -1,0 +1,127 @@
+<!doctype html><html><head><style>
+@font-face{font-family:B;src:url(fonts/barlow-latin-700-normal.woff2)}
+@font-face{font-family:BC;src:url(fonts/barlow-semi-condensed-latin-600-normal.woff2)}
+html,body{margin:0;background:transparent;width:1920px;height:1080px;overflow:hidden}
+svg{display:block}
+</style></head><body>
+<svg id="s" xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">
+<defs>
+  <clipPath id="left"><rect x="0" y="0" width="250" height="882"/></clipPath>
+  <symbol id="rec" viewBox="-50 -50 100 100" overflow="visible">
+    <circle r="50" fill="#fff"/>
+    <g fill="none" stroke="#000" stroke-width="1.6">
+      <circle r="44"/><circle r="39"/><circle r="34"/><circle r="29"/>
+    </g>
+    <circle r="20" fill="#000"/><circle r="13" fill="#fff"/><circle r="6" fill="#000"/>
+  </symbol>
+  <linearGradient id="shine" x1="0" y1="0" x2="1" y2="0">
+    <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+    <stop offset="0.5" stop-color="#fff" stop-opacity="1"/>
+    <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+  </linearGradient>
+  <filter id="glow" x="-20%" y="-20%" width="140%" height="140%">
+    <feGaussianBlur stdDeviation="14"/>
+  </filter>
+</defs>
+<g id="root">
+  <g id="logo">
+    <g id="disc">
+      <g clip-path="url(#left)">
+        <g id="discspin">
+          <circle cx="250" cy="410" r="160" fill="#fff"/>
+          <g fill="none" stroke="#000" id="grooves"></g>
+          <circle cx="250" cy="410" r="50" fill="#000"/>
+          <circle cx="250" cy="410" r="14" fill="#fff"/>
+        </g>
+      </g>
+    </g>
+    <path id="arm" d="M250 541 H452 L474 551" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/>
+    <rect id="head" x="474" y="536" width="60" height="30" rx="7" fill="#fff"/>
+    <g id="words" fill="#fff" font-family="B" font-weight="600"></g>
+    <text id="url" x="450" y="626" fill="#fff" font-family="BC" font-weight="600" font-size="42" text-anchor="middle">WWW.SOULSOUNDSPERFORMANCE.COM</text>
+  </g>
+  <!-- light sweep, masked to the logo -->
+  <mask id="m"><use href="#logo"/></mask>
+  <g mask="url(#m)"><rect id="sweep" x="-300" y="150" width="220" height="600" fill="url(#shine)" opacity="0.85" transform="skewX(-20)"/></g>
+</g>
+</svg>
+<script>
+const NS="http://www.w3.org/2000/svg";
+const $=id=>document.getElementById(id);
+const g=$('grooves');
+for(let r=72;r<=148;r+=5){
+  const a0=118*Math.PI/180,a1=242*Math.PI/180;
+  const p=document.createElementNS(NS,'path');
+  p.setAttribute('d',`M${250+r*Math.cos(a0)} ${410-r*Math.sin(a0)} A${r} ${r} 0 0 0 ${250+r*Math.cos(a1)} ${410-r*Math.sin(a1)}`);
+  p.setAttribute('stroke-width', r%10?1.2:2);
+  g.appendChild(p);
+}
+const letters=[];  // {el, kind, cx, cy, line, idx}
+function line(str,x,base,size,lineNo){
+  const W=$('words');
+  const t=document.createElementNS(NS,'text');t.setAttribute('font-size',size);W.appendChild(t);
+  const oW=size*0.74, gap=size*0.05; let cx=0, i=0;
+  for(const ch of str){
+    let el,w,cy=base-size*0.35;
+    if(ch==='O'){el=document.createElementNS(NS,'use');el.setAttribute('href','#rec');
+      el.setAttribute('x',x+cx);el.setAttribute('y',base-size*0.35-oW/2);el.setAttribute('width',oW);el.setAttribute('height',oW);w=oW;}
+    else{t.textContent=ch;w=t.getComputedTextLength();
+      el=document.createElementNS(NS,'text');el.setAttribute('font-size',size);el.setAttribute('x',x+cx);el.setAttribute('y',base);el.textContent=ch;}
+    const g2=document.createElementNS(NS,'g');g2.appendChild(el);W.appendChild(g2);
+    letters.push({g:g2,kind:ch==='O'?'o':'t',cx:x+cx+w/2,cy,line:lineNo,idx:i++});
+    cx+=w+gap;
+  }
+  t.remove();
+}
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const easeOut=x=>1-Math.pow(1-clamp(x),3);
+const easeInOut=x=>{x=clamp(x);return x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2};
+const back=x=>{x=clamp(x);const c1=1.70158,c3=c1+1;return 1+c3*Math.pow(x-1,3)+c1*Math.pow(x-1,2)};
+let armLen=0;
+// layout: logo box in 882-space is ~x90..815, y250..640 -> centre (452,445)
+const S=1.42, CX=960, CY=540;
+window.render=function(t,exit){
+  // exit: seconds at which the logo leaves (null = hold)
+  let es=1, eo=1;
+  if(exit!=null){const k=easeInOut((t-exit)/0.55); es=1+0.07*k; eo=1-k;}
+  const drift=1+0.012*t; // slow push
+  $('root').setAttribute('transform',`translate(${CX} ${CY}) scale(${S*drift*es}) translate(-452 -445)`);
+  $('root').setAttribute('opacity',eo);
+  // disc: slide in from left + spin
+  const d=easeOut(t/0.8);
+  $('disc').setAttribute('transform',`translate(${-120*(1-d)} 0)`);
+  $('disc').setAttribute('opacity',clamp(t/0.35));
+  $('discspin').setAttribute('transform',`rotate(${-200*(1-d)+8*t} 250 410)`);
+  // letters stagger up
+  for(const L of letters){
+    const st=0.25+L.line*0.22+L.idx*0.06;
+    const p=clamp((t-st)/0.5), e=back(p);
+    let tr=`translate(0 ${40*(1-easeOut(p))})`;
+    if(L.kind==='o'){const sc=0.3+0.7*e; tr+=` translate(${L.cx} ${L.cy}) rotate(${-270*(1-easeOut(p))}) scale(${sc}) translate(${-L.cx} ${-L.cy})`;}
+    L.g.setAttribute('transform',tr);
+    L.g.setAttribute('opacity',clamp(p*2));
+  }
+  // tonearm draws on
+  const a=easeInOut((t-0.75)/0.55);
+  $('arm').style.strokeDasharray=armLen;
+  $('arm').style.strokeDashoffset=armLen*(1-a);
+  const h=easeOut((t-1.2)/0.3);
+  $('head').setAttribute('opacity',h);
+  $('head').setAttribute('transform',`translate(${-12*(1-h)} 0)`);
+  // url
+  const u=easeOut((t-1.3)/0.5);
+  $('url').setAttribute('opacity',u);
+  $('url').setAttribute('letter-spacing',(6*(1-u)).toFixed(2));
+  $('url').setAttribute('transform',`translate(0 ${14*(1-u)})`);
+  // light sweep
+  const sw=clamp((t-1.75)/0.7);
+  $('sweep').setAttribute('x',-300+1300*easeInOut(sw));
+  $('sweep').setAttribute('opacity',sw>0&&sw<1?0.85:0);
+};
+Promise.all([document.fonts.load('700 100px B'),document.fonts.load('600 40px BC')]).then(()=>{
+  line('SOUL',263,377,136,0); line('SOUNDS',263,492,136,1);
+  armLen=$('arm').getTotalLength();
+  render(0,null);
+  document.body.dataset.ready=1;
+});
+</script></body></html>

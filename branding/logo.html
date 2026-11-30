@@ -1,0 +1,65 @@
+<!doctype html><html><head><style>
+@font-face{font-family:B;src:url(fonts/barlow-latin-700-normal.woff2)}
+@font-face{font-family:BC;src:url(fonts/barlow-semi-condensed-latin-600-normal.woff2)}
+html,body{margin:0;background:transparent}
+svg{display:block}
+</style></head><body>
+<svg id="s" xmlns="http://www.w3.org/2000/svg" width="882" height="882" viewBox="0 0 882 882">
+<defs>
+  <clipPath id="left"><rect x="0" y="0" width="250" height="882"/></clipPath>
+  <symbol id="rec" viewBox="-50 -50 100 100">
+    <circle r="50" fill="#fff"/>
+    <g fill="none" stroke="#000" stroke-width="1.6">
+      <circle r="44"/><circle r="39"/><circle r="34"/><circle r="29"/>
+    </g>
+    <circle r="20" fill="#000"/><circle r="13" fill="#fff"/><circle r="6" fill="#000"/>
+  </symbol>
+</defs>
+<!-- half record -->
+<g clip-path="url(#left)">
+  <circle cx="250" cy="410" r="160" fill="#fff"/>
+  <g fill="none" stroke="#000" stroke-width="2" id="grooves"></g>
+  <circle cx="250" cy="410" r="50" fill="#000"/>
+  <circle cx="250" cy="410" r="14" fill="#fff"/>
+</g>
+<!-- tonearm -->
+<path d="M250 541 H452 L474 551" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/>
+<rect x="474" y="536" width="60" height="30" rx="7" fill="#fff"/>
+<g id="words" fill="#fff" font-family="B" font-weight="600"></g>
+<text id="url" x="450" y="626" fill="#fff" font-family="BC" font-weight="600" font-size="42" text-anchor="middle" letter-spacing="0.5">WWW.SOULSOUNDSPERFORMANCE.COM</text>
+</svg>
+<script>
+const NS="http://www.w3.org/2000/svg";
+const g=document.getElementById('grooves');
+for(let r=72;r<=148;r+=5){
+  const a0=118*Math.PI/180,a1=242*Math.PI/180;
+  const p=document.createElementNS(NS,'path');
+  p.setAttribute('d',`M${250+r*Math.cos(a0)} ${410-r*Math.sin(a0)} A${r} ${r} 0 0 0 ${250+r*Math.cos(a1)} ${410-r*Math.sin(a1)}`);
+  p.setAttribute('stroke-width', r%10?1.2:2);
+  g.appendChild(p);
+}
+Promise.all([document.fonts.load('700 100px B'),document.fonts.load('600 40px BC')]).then(()=>{
+  const W=document.getElementById('words');
+  function line(str,x,base,size,targetW){
+    // lay out letters; 'O' becomes a record
+    let pieces=[],cx=0;
+    const t=document.createElementNS(NS,'text');t.setAttribute('font-size',size);W.appendChild(t);
+    const oW=size*0.74, gap=size*0.05;
+    for(const ch of str){
+      if(ch==='O'){pieces.push({o:true,x:cx});cx+=oW+gap;}
+      else{t.textContent=ch;const w=t.getComputedTextLength();pieces.push({ch,x:cx});cx+=w+gap;}
+    }
+    t.remove();
+    const k=1;
+    for(const p of pieces){
+      if(p.o){const u=document.createElementNS(NS,'use');u.setAttribute('href','#rec');
+        const d=oW*k;u.setAttribute('x',x+p.x*k);u.setAttribute('y',base-size*0.70*k-(d-size*0.70*k)/2- d*0.0);u.setAttribute('width',d);u.setAttribute('height',d);
+        u.setAttribute('y',base - size*0.7*k/2 - d/2);W.appendChild(u);}
+      else{const e=document.createElementNS(NS,'text');e.setAttribute('font-size',size*k);e.setAttribute('x',x+p.x*k);e.setAttribute('y',base);e.textContent=p.ch;W.appendChild(e);}
+    }
+  }
+  line('SOUL',263,377,136,0);
+  line('SOUNDS',263,492,136,0);
+  document.body.dataset.ready=1;
+});
+</script></body></html>
