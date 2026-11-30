@@ -34,8 +34,8 @@ def make_print(img, height, angle):
     r = img.width / img.height
     ph = height
     pw = round(ph * r)
-    if pw > W * 0.62:
-        pw = round(W * 0.62); ph = round(pw / r)
+    if pw > W * 0.8:
+        pw = round(W * 0.8); ph = round(pw / r)
     b = max(10, ph // 28)
     card = Image.new("RGB", (pw + 2 * b, ph + 2 * b), (250, 250, 247))
     card.paste(img.resize((pw, ph), Image.LANCZOS), (b, b))
@@ -88,10 +88,10 @@ def main():
     prints = []
     for i, p in enumerate(photos):
         last = i == len(photos) - 1
-        ang = 0 if last else rng.uniform(-11, 11)
-        pr = make_print(load(p), int(H * (0.74 if last else rng.uniform(0.6, 0.68))), ang)
-        cx = W / 2 + (0 if last else rng.uniform(-330, 330))
-        cy = H / 2 + (0 if last else rng.uniform(-90, 90))
+        ang = 0 if last else rng.uniform(-7, 7)
+        pr = make_print(load(p), int(H * (0.95 if last else rng.uniform(0.84, 0.9))), ang)
+        cx = W / 2 + (0 if last else rng.uniform(-300, 300))
+        cy = H / 2 + (0 if last else rng.uniform(-35, 35))
         dx, dy = rng.choice([(-1, 0), (1, 0), (0, -1), (0, 1), (-0.7, -0.7), (0.7, -0.7)])
         prints.append((pr, cx, cy, dx, dy))
 
