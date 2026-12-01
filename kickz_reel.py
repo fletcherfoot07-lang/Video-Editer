@@ -3,9 +3,10 @@
 1st Touch Football Kickz: 14.5 s vertical reel (1080x1920, 30 fps).
 
 Cut to the original house track from music_gen.py (124 BPM, drop at 7.742 s):
-  0.00  intro: banner shot with hook text
-  1.94  build: six quick photo shots, two beats each, one caption per shot
-  7.74  drop: INSPIRE / DEVELOP / ACHIEVE cards, two beats each
+  0.00  intro: group shot with hook text
+  1.94  build: four quick photo shots, two beats each, one caption per shot
+  5.81  "READY TO PLAY?" over the riser
+  7.74  drop: INSPIRE / DEVELOP / ACHIEVE photo cards, two beats each
  10.65  bottle shot "JOIN THE SQUAD"
  11.61  outro: logo, tagline, programmes, book now + website
 
@@ -173,17 +174,17 @@ DROP = beats(16)
 
 # (start, end, image, focal x, focal y, zoom from, zoom to, caption, caption y)
 SHOTS = [
-    (beats(4), beats(6), "kick.jpg", 0.55, 0.5, 1.10, 1.02, "SKILLS", 1450),
-    (beats(6), beats(8), "keeper_smile.jpg", 0.5, 0.42, 1.02, 1.12, "SMILES", 1450),
-    (beats(8), beats(10), "coach_laces.jpg", 0.55, 0.5, 1.12, 1.03, "SUPPORT", 1500),
-    (beats(10), beats(12), "group.jpg", 0.55, 0.5, 1.03, 1.12, "TEAMWORK", 1450),
-    (beats(12), beats(14), "hoop.jpg", 0.5, 0.42, 1.12, 1.02, "FUN", 1450),
-    (beats(14), DROP, "bottle_grass.jpg", 0.5, 0.5, 1.02, 1.20, "CONFIDENCE", 1500),
+    (beats(4), beats(6), "keeper_smile.jpg", 0.5, 0.42, 1.10, 1.02, "SMILES", 1450),
+    (beats(6), beats(8), "coach_laces.jpg", 0.55, 0.5, 1.02, 1.12, "SUPPORT", 1500),
+    (beats(8), beats(10), "hoop.jpg", 0.5, 0.42, 1.12, 1.03, "FUN", 1450),
+    (beats(10), beats(12), "group.jpg", 0.78, 0.5, 1.03, 1.12, "TEAMWORK", 1450),
 ]
+READY = (beats(12), DROP)                    # build-up text card under the riser
+# (start, end, image, focal x, focal y, word)
 CARDS = [
-    (DROP, beats(18), "card_inspire.png"),
-    (beats(18), beats(20), "card_develop.png"),
-    (beats(20), beats(22), "card_achieve.png"),
+    (DROP, beats(18), "coach_cheer.jpg", 0.5, 0.45, "INSPIRE"),
+    (beats(18), beats(20), "kick.jpg", 0.55, 0.5, "DEVELOP"),
+    (beats(20), beats(22), "boy_nine.jpg", 0.5, 0.4, "ACHIEVE"),
 ]
 BOTTLE = (beats(22), beats(24), "bottle_hand.jpg")
 OUTRO = beats(24)
@@ -193,15 +194,24 @@ class Reel:
     def __init__(self):
         load = lambda n: grade(Image.open(A + n).convert("RGB"))
         self.logo = Image.open(A + "logo_white.png").convert("RGBA")
-        self.banner = cover(load("banner.jpg"), 0.5, 0.53, 1.6)
+        self.banner = cover(load("group.jpg"), 0.45, 0.5, 1.6)
         self.shots = [(s, e, cover(load(n), fx, fy, 1.3), z0, z1, caption(c, 150, i), cy)
                       for i, (s, e, n, fx, fy, z0, z1, c, cy) in enumerate(SHOTS)]
         self.cards = []
-        for s, e, n in CARDS:
-            c = Image.open(A + n).convert("RGB")
-            bg = cover(c, 0.5, 0.5, 1.0).filter(ImageFilter.GaussianBlur(40))
-            bg = Image.fromarray((np.asarray(bg) * 0.45).astype(np.uint8))
-            self.cards.append((s, e, bg.convert("RGBA"), c.resize((1080, 1080), Image.LANCZOS)))
+        ft = font(F_HEAD, 46)
+        words = ["INSPIRE.", "DEVELOP.", "ACHIEVE."]
+        for i, (st, e, n, fx, fy, word) in enumerate(CARDS):
+            line = "  ".join(words)
+            cols, pos = [], 0
+            for j, w_ in enumerate(words):
+                cols += [GREEN if j == i else (255, 255, 255)] * len(w_)
+                if j < 2:
+                    cols += [(255, 255, 255)] * 2
+            tag = text_img(line, ft, cols, spacing=8)
+            self.cards.append((st, e, cover(load(n), fx, fy, 1.3), caption(word, 190, 20 + i), tag))
+        g = np.zeros((H, W, 4), np.uint8)                   # bottom fade for the tagline
+        g[..., 3] = (np.clip((np.linspace(0, 1, H) - 0.62) / 0.38, 0, 1) ** 1.4 * 200).astype(np.uint8)[:, None]
+        self.bottom_fade = Image.fromarray(g)
         self.bottle = cover(load(BOTTLE[2]), 0.5, 0.5, 1.3)
         self.bottle_cap = caption("JOIN THE SQUAD", 120, 9)
         # intro hook
@@ -217,6 +227,8 @@ class Reel:
         y = np.linspace(0, 1, H)[:, None, None]
         glow = np.exp(-((y - 0.42) ** 2) / 0.02) * np.array(GREEN) * 0.10
         self.outro_bg = Image.fromarray(np.clip(a + glow, 0, 255).astype(np.uint8)).convert("RGBA")
+        self.ready = [text_img("READY TO", font(F_HEAD, 150), (255, 255, 255)),
+                      caption("PLAY?", 230, 40)]
         self.out_logo = self.logo.resize((940, int(940 * self.logo.height / self.logo.width)), Image.LANCZOS)
         ft = font(F_HEAD, 48)
         self.tag = text_img("INSPIRE.  DEVELOP.  ACHIEVE.", ft, (255, 255, 255), spacing=6)
@@ -243,7 +255,7 @@ class Reel:
 
     # ------------------------------------------------------------ sections
     def intro(self, t):
-        z = 1.0 + 0.22 * ease_out(t / DROP * 3.2)          # slow push into the banner
+        z = 1.0 + 0.22 * ease_out(t / DROP * 3.2)          # slow push into the group
         fr = apply_vig(view(self.banner, z, 0.5, 0.53)).convert("RGBA")
         sh = Image.new("RGBA", (W, H), (0, 0, 0, 0))       # darken top for the hook
         g = np.zeros((H, W, 4), np.uint8)
@@ -269,21 +281,38 @@ class Reel:
         if k > 0:
             paste_scaled(fr, cap, W / 2, cy, scale=0.8 + 0.2 * ease_back(k),
                          clip_w=ease_out(k * 1.5), rot=4 if i % 2 else -3)
-        if i != len(self.shots) - 1:                       # bottle already shows the logo
-            fr.alpha_composite(self.small_logo, ((W - self.small_logo.width) // 2, 150))
+        fr.alpha_composite(self.small_logo, ((W - self.small_logo.width) // 2, 150))
         return fr
 
-    def card(self, s, e, bg, c, t, idx):
+    def card(self, s, e, big, cap, tag, t, idx):
         lt = t - s
-        fr = bg.copy()
-        sc = 1.0 + 0.14 * (1 - ease_out(lt / 0.3)) + 0.03 * (lt / (e - s))
-        shake = 18 * math.exp(-lt * 9) if idx == 0 else 8 * math.exp(-lt * 12)
-        dx = shake * math.sin(lt * 90)
-        dy = shake * math.cos(lt * 70)
-        paste_scaled(fr, c.convert("RGBA"), W / 2 + dx, H / 2 + dy, scale=sc)
+        z = 1.0 + 0.16 * (1 - ease_out(lt / 0.3)) + 0.05 * (lt / (e - s))
+        shake = 22 * math.exp(-lt * 9) if idx == 0 else 10 * math.exp(-lt * 12)
+        fr = apply_vig(view(big, z, dx=shake * math.sin(lt * 90), dy=shake * math.cos(lt * 70))).convert("RGBA")
+        fr.alpha_composite(self.bottom_fade)
+        fr.alpha_composite(self.small_logo, ((W - self.small_logo.width) // 2, 150))
+        k = (lt - 0.02) / 0.2
+        paste_scaled(fr, cap, W / 2, 1180, scale=0.75 + 0.25 * ease_back(k), clip_w=ease_out(k * 1.5),
+                     rot=(-4, 3, -3)[idx])
+        y = 1560
+        paste_scaled(fr, tag, W / 2, y)
         fl = max(0, 1 - lt / (0.12 if idx == 0 else 0.07))  # flash on the hit
         if fl > 0:
             fr = Image.blend(fr, Image.new("RGBA", (W, H), (255, 255, 255, 255)), fl * (0.9 if idx == 0 else 0.5))
+        return fr
+
+    def ready_card(self, t):
+        s, e = READY
+        p = (t - s) / (e - s)
+        fr = self.outro_bg.copy()
+        sc = 0.92 + 0.16 * p                                  # grows with the riser
+        k = (t - s) / 0.2
+        paste_scaled(fr, self.ready[0], W / 2, 820, scale=sc * (0.8 + 0.2 * ease_back(k)), alpha=ease_out(k))
+        k = (t - s - beats(1)) / 0.2
+        if k > 0:
+            paste_scaled(fr, self.ready[1], W / 2, 1040, scale=sc * (0.75 + 0.25 * ease_back(k)),
+                         clip_w=ease_out(k * 1.5), rot=-4)
+        fr.alpha_composite(self.small_logo, ((W - self.small_logo.width) // 2, 150))
         return fr
 
     def bottle_shot(self, t):
@@ -330,9 +359,11 @@ class Reel:
         for i, (s, e, big, z0, z1, cap, cy) in enumerate(self.shots):
             if s <= t < e:
                 return self.shot(s, e, big, z0, z1, cap, cy, t, i)
-        for i, (s, e, bg, c) in enumerate(self.cards):
+        if READY[0] <= t < READY[1]:
+            return self.ready_card(t)
+        for i, (s, e, big, cap, tag) in enumerate(self.cards):
             if s <= t < e:
-                return self.card(s, e, bg, c, t, i)
+                return self.card(s, e, big, cap, tag, t, i)
         if BOTTLE[0] <= t < BOTTLE[1]:
             return self.bottle_shot(t)
         return self.outro(t)
@@ -340,7 +371,7 @@ class Reel:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-o", "--out", default="output/kickz_reel.mp4")
+    ap.add_argument("-o", "--out", default="output/kickz_reel_v2.mp4")
     ap.add_argument("--still", type=float, nargs="*", help="write PNG stills at these times instead")
     a = ap.parse_args()
     reel = Reel()
