@@ -1,319 +1,426 @@
 #!/usr/bin/env python3
 """
-Kinetic-text promo reel (motion graphics, no footage needed).
+Jesters Nightclub Christmas party reel (motion graphics, styled on the club's
+own promo graphics in assets/jesters/ref_*.png).
 
-Built for: Jesters Nightclub Christmas party, Friday 11th December.
-  * 9:16 vertical, 1080x1920, 30 fps, 15 s
-  * cut on every beat of an original 124 BPM house track (music_gen.py)
-  * words slam in with a zoom punch, club light beams, snowfall, strobe
-  * riser + stop into the drop at ~7.7 s, then the hero title card
-  * info / call-to-action end card
+  * 9:16 vertical, 1080x1920, 30 fps, 15 s, original 124 BPM house track
+  * one continuous navy dot-grid background with drifting snowflakes; the
+    logo and socials stay on screen, so scenes flow into each other
+  * text animates in with masked rises, letter staggers, a neon write-on
+    and unfolding gold ribbons, then eases out before the next scene
+
+Scenes (beats of 0.484 s, drop at 7.74 s):
+  0.0  Christmas Party - Friday 11th December - Deck the Balls
+  3.9  A Winter Wonderland awaits (venue photos)
+  7.7  Up for grabs: 100 Gold Card giveaway (drop)
+  11.6 Don't miss out - BOOK NOW
 
 Usage:
-  python3 music_gen.py house audio/generated/xmas_house.wav --length 15
+  python3 extract_assets.py          # once: cut logo/card/photos from the refs
   python3 promo_reel.py -o output/jesters_xmas_reel.mp4 --audio audio/generated/xmas_house.wav
+  python3 promo_reel.py --still 9.0 -o frame.png
 """
 import argparse, math, subprocess
+from functools import lru_cache
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 W, H, FPS = 1080, 1920, 30
 LENGTH = 15.0
-BPM = 124
-BEAT = 60 / BPM
-DROP = 16 * BEAT                      # hero / drop time in the house track (7.742 s)
+BEAT = 60 / 124
+DROP = 16 * BEAT                                 # 7.742 s
 
-FONT = "/usr/share/fonts/opentype/inter/InterDisplay-Black.otf"
-FONT_I = "/usr/share/fonts/opentype/inter/InterDisplay-BlackItalic.otf"
-FONT_M = "/usr/share/fonts/opentype/inter/InterDisplay-Bold.otf"
+A = "assets/"
+ANTON = A + "fonts/Anton-Regular.ttf"
+BEBAS = A + "fonts/BebasNeue-Regular.ttf"
+SCRIPT = A + "fonts/GreatVibes-Regular.ttf"
+MONT = A + "fonts/Montserrat.ttf"
 
-RED = (214, 22, 44)
-GREEN = (10, 120, 60)
-GOLD = (255, 196, 64)
 WHITE = (255, 255, 255)
-NIGHT = (8, 6, 22)
+BLUE = (110, 170, 245)
+RED = (240, 40, 50)
+GOLD_TOP = (255, 236, 178)
+GOLD_BOT = (196, 132, 30)
+BROWN = (40, 22, 6)
 
-rng = np.random.default_rng(11)
-_font_cache = {}
+rng = np.random.default_rng(5)
 
 
-def font(path, size):
-    k = (path, size)
-    if k not in _font_cache:
-        _font_cache[k] = ImageFont.truetype(path, size)
-    return _font_cache[k]
+# ------------------------------------------------------------------ easing
+def clamp(x):
+    return min(max(x, 0.0), 1.0)
 
 
 def ease_out(x):
-    x = min(max(x, 0.0), 1.0)
-    return 1 - (1 - x) ** 3
+    return 1 - (1 - clamp(x)) ** 3
 
 
-# ------------------------------------------------------------ backgrounds
-YY = np.linspace(0, 1, H)[:, None, None]
+def ease_in_out(x):
+    x = clamp(x)
+    return 3 * x * x - 2 * x * x * x
 
 
-def gradient(top, bottom):
-    top, bottom = np.array(top, float), np.array(bottom, float)
-    g = top * (1 - YY) + bottom * YY
-    return np.broadcast_to(g, (H, W, 3)).astype(np.float32)
+def ease_back(x):
+    x = clamp(x)
+    c = 1.7
+    return 1 + (c + 1) * (x - 1) ** 3 + c * (x - 1) ** 2
 
 
-BG = {
-    "night": gradient((20, 8, 40), NIGHT),
-    "red": gradient((150, 0, 20), (40, 0, 8)),
-    "green": gradient((0, 90, 45), (0, 20, 12)),
-    "gold": gradient((120, 70, 0), (30, 12, 0)),
-    "black": np.zeros((H, W, 3), np.float32),
-}
+# ------------------------------------------------------------------ fonts / sprites
+@lru_cache(None)
+def font(path, size, weight=None):
+    f = ImageFont.truetype(path, size)
+    if weight:
+        f.set_variation_by_name(weight)
+    return f
 
 
-def beams(t, colors, strength=1.0):
-    """Sweeping club light beams from the top, drawn at 1/4 res then upscaled."""
-    s = 4
-    img = Image.new("RGB", (W // s, H // s))
-    d = ImageDraw.Draw(img)
-    n = len(colors)
-    for i, c in enumerate(colors):
-        ox = (i + 0.5) / n * W / s
-        ang = math.sin(t * 1.6 + i * 1.9) * 0.55 + (i - (n - 1) / 2) * 0.18
-        L = H / s * 1.4
-        spread = 0.07
-        p1 = (ox + math.sin(ang - spread) * L, math.cos(ang - spread) * L)
-        p2 = (ox + math.sin(ang + spread) * L, math.cos(ang + spread) * L)
-        d.polygon([(ox, -5), p1, p2], fill=tuple(int(v * 0.55 * strength) for v in c))
-    img = img.filter(ImageFilter.GaussianBlur(6)).resize((W, H), Image.BILINEAR)
-    return np.asarray(img, np.float32)
+def with_alpha(img, a):
+    if a >= 0.999:
+        return img
+    img = img.copy()
+    img.putalpha(img.getchannel("A").point(lambda v: int(v * a)))
+    return img
 
 
-SNOW = np.column_stack([rng.uniform(0, W, 160), rng.uniform(0, H, 160),
-                        rng.uniform(2, 9, 160), rng.uniform(60, 220, 160),
-                        rng.uniform(0, 6.28, 160)])
-BOKEH = np.column_stack([rng.uniform(0, W, 26), rng.uniform(0, H, 26),
-                         rng.uniform(30, 90, 26), rng.integers(0, 3, 26)])
+def add_glow(img, color, radius, strength=1.0):
+    """Pad the sprite and put a soft coloured glow underneath it."""
+    pad = radius * 2
+    out = Image.new("RGBA", (img.width + 2 * pad, img.height + 2 * pad))
+    g = Image.new("RGBA", out.size, color + (0,))
+    a = Image.new("L", out.size)
+    a.paste(img.getchannel("A"), (pad, pad))
+    a = a.filter(ImageFilter.GaussianBlur(radius)).point(lambda v: min(255, int(v * 1.6 * strength)))
+    g.putalpha(a)
+    out.alpha_composite(g)
+    out.alpha_composite(img, (pad, pad))
+    return out
 
 
-def snow_layer(t, img, amount=1.0):
-    d = ImageDraw.Draw(img, "RGBA")
-    for x, y, r, v, ph in SNOW[: int(len(SNOW) * amount)]:
-        yy = (y + v * t) % (H + 40) - 20
-        xx = x + math.sin(t * 1.3 + ph) * 25
-        a = int(140 + 100 * (r / 9))
-        d.ellipse([xx - r, yy - r, xx + r, yy + r], fill=(255, 255, 255, a))
+def gradient_fill(mask, top, bottom):
+    h = mask.height
+    y = np.linspace(0, 1, h)[:, None, None]
+    rgb = np.array(top, float) * (1 - y) + np.array(bottom, float) * y
+    rgb = np.broadcast_to(rgb, (h, mask.width, 3)).astype(np.uint8)
+    img = Image.fromarray(np.ascontiguousarray(rgb), "RGB").convert("RGBA")
+    img.putalpha(mask)
+    return img
 
 
-def bokeh_layer(t, size_scale=1.0):
-    img = Image.new("RGB", (W // 4, H // 4))
-    d = ImageDraw.Draw(img)
-    cols = [RED, GOLD, GREEN]
-    for x, y, r, ci in BOKEH:
-        yy = (y - 30 * t) % H
-        rr = r * size_scale / 4
-        c = tuple(int(v * 0.45) for v in cols[int(ci)])
-        d.ellipse([x / 4 - rr, yy / 4 - rr, x / 4 + rr, yy / 4 + rr], fill=c)
-    img = img.filter(ImageFilter.GaussianBlur(5)).resize((W, H), Image.BILINEAR)
-    return np.asarray(img, np.float32)
-
-
-# ------------------------------------------------------------ text
-def text_img(txt, size, fill=WHITE, path=FONT, stroke=0, stroke_fill=(0, 0, 0), tracking=0):
-    f = font(path, size)
-    if tracking:
-        widths = [f.getbbox(ch)[2] - f.getbbox(ch)[0] if ch != " " else size * 0.3 for ch in txt]
-        tw = int(sum(widths) + tracking * (len(txt) - 1)) + stroke * 2 + 10
+@lru_cache(None)
+def text(txt, path, size, fill=WHITE, weight=None, tracking=0, gold=False,
+         glow=None, glow_r=0, glow_s=1.0):
+    f = font(path, size, weight)
+    asc, desc = f.getmetrics()
+    chars = list(txt) if tracking else [txt]
+    widths = [f.getlength(c) for c in chars]
+    tw = int(sum(widths) + tracking * (len(chars) - 1)) + 40
+    mask = Image.new("L", (tw, asc + desc + 40))
+    d = ImageDraw.Draw(mask)
+    x = 20
+    for c, w in zip(chars, widths):
+        d.text((x, 20), c, font=f, fill=255)
+        x += w + tracking
+    mask = mask.crop(mask.getbbox())
+    if gold:
+        img = gradient_fill(mask, GOLD_TOP, GOLD_BOT)
     else:
-        b = f.getbbox(txt, stroke_width=stroke)
-        tw = b[2] - b[0] + 10
-    th = int(size * 1.3) + stroke * 2
-    img = Image.new("RGBA", (max(tw, 1), th))
-    d = ImageDraw.Draw(img)
-    if tracking:
-        x = stroke + 5
-        for ch, w in zip(txt, widths):
-            if ch != " ":
-                bx = f.getbbox(ch)[0]
-                d.text((x - bx, stroke), ch, font=f, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
-            x += w + tracking
-    else:
-        b = f.getbbox(txt, stroke_width=stroke)
-        d.text((-b[0] + 5, stroke), txt, font=f, fill=fill, stroke_width=stroke, stroke_fill=stroke_fill)
-    return img.crop(img.getbbox() or (0, 0, 1, 1))
-
-
-def fit(txt, path, max_w, max_size):
-    size = max_size
-    while size > 20:
-        b = font(path, size).getbbox(txt)
-        if b[2] - b[0] <= max_w:
-            return size
-        size -= 6
-    return size
-
-
-def place(canvas, timg, cx, cy, scale=1.0, alpha=1.0, glow=None, rot=0.0):
-    if scale != 1.0:
-        timg = timg.resize((max(1, int(timg.width * scale)), max(1, int(timg.height * scale))), Image.BICUBIC)
-    if rot:
-        timg = timg.rotate(rot, Image.BICUBIC, expand=True)
-    if alpha < 1.0:
-        a = timg.getchannel("A").point(lambda v: int(v * alpha))
-        timg.putalpha(a)
-    x, y = int(cx - timg.width / 2), int(cy - timg.height / 2)
+        img = Image.new("RGBA", mask.size, fill + (0,))
+        img.putalpha(mask)
     if glow:
-        g = Image.new("RGBA", timg.size, glow + (0,))
-        g.putalpha(timg.getchannel("A"))
-        small = g.resize((max(1, g.width // 4), max(1, g.height // 4))).filter(ImageFilter.GaussianBlur(6))
-        small = small.resize(g.size, Image.BILINEAR)
-        for _ in range(2):
-            canvas.paste(small, (x, y), small)
-    canvas.paste(timg, (x, y), timg)
+        img = add_glow(img, glow, glow_r, glow_s)
+    return img
 
 
-def punch(t, start, amount=0.35, dur=0.18):
-    """Zoom punch: starts big and snaps to 1.0."""
-    return 1 + amount * (1 - ease_out((t - start) / dur))
+def shine(img, p, width=0.18, strength=0.75):
+    """Diagonal light sweep across a sprite; p runs 0..1 across it."""
+    a = np.asarray(img, np.float32).copy()
+    h, w = a.shape[:2]
+    yy, xx = np.mgrid[0:h, 0:w]
+    u = (xx + yy * 0.5) / (w + h * 0.5)
+    band = np.exp(-((u - (p * 1.4 - 0.2)) / width) ** 2 * 4) * strength
+    a[..., :3] += (255 - a[..., :3]) * band[..., None]
+    return Image.fromarray(a.astype(np.uint8), "RGBA")
 
 
-# ------------------------------------------------------------ timeline
-# Beat-synced word slams before the drop: (beat index, text, bg, colour)
-WORDS = [
-    (0, "JESTERS", "black", WHITE),
-    (1, "PRESENTS", "black", GOLD),
-    (2, "THE", "red", WHITE),
-    (3, "BIGGEST", "green", WHITE),
-    (4, "PARTY", "red", WHITE),
-    (5, "OF THE", "night", GOLD),
-    (6, "YEAR", "green", WHITE),
-    (7, "❄", "night", WHITE),
-    (8, "FRIDAY", "red", WHITE),
-    (9, "11TH", "gold", WHITE),
-    (10, "DEC", "green", WHITE),
-    (11, "11.12", "red", GOLD),
-    (12, "GET", "night", WHITE),
-    (13, "READY", "night", WHITE),
-    (14, "3", "black", RED),
-    (15, "2", "black", GREEN),
-]
-# beat 15.5 -> 16 is the track's stop: "1" then black before the drop.
+@lru_cache(None)
+def ribbon(label, w, h=128, size=112):
+    notch = 46
+    mask = Image.new("L", (w, h))
+    ImageDraw.Draw(mask).polygon(
+        [(0, 0), (w, 0), (w - notch, h / 2), (w, h), (0, h), (notch, h / 2)], fill=255)
+    img = gradient_fill(mask, (250, 214, 120), (186, 128, 34))
+    # darker ends like a folded ribbon
+    a = np.asarray(img, np.float32).copy()
+    x = np.abs(np.linspace(-1, 1, w))[None, :, None]
+    a[..., :3] *= 1 - 0.25 * x ** 6
+    img = Image.fromarray(a.astype(np.uint8), "RGBA")
+    t = text(label, BEBAS, size, BROWN)
+    img.alpha_composite(t, ((w - t.width) // 2, (h - t.height) // 2 + 2))
+    return add_glow(img, (255, 190, 70), 18, 0.5)
 
-INFO_START = DROP + 9 * BEAT          # ~12.1 s: end card
+
+@lru_cache(None)
+def asset(name):
+    return Image.open(A + "jesters/" + name).convert("RGBA")
+
+
+@lru_cache(None)
+def logo(width):
+    im = asset("logo.png")
+    return im.resize((width, int(im.height * width / im.width)), Image.LANCZOS)
+
+
+def photo(name, w, h, zoom):
+    """Rounded photo with gold border + glow; zoom gives a slow Ken Burns push."""
+    src = asset(name).convert("RGB")
+    s = max(w / src.width, h / src.height) * zoom
+    r = src.resize((int(src.width * s) + 1, int(src.height * s) + 1), Image.BILINEAR)
+    x0, y0 = (r.width - w) // 2, (r.height - h) // 2
+    r = r.crop((x0, y0, x0 + w, y0 + h)).convert("RGBA")
+    m = Image.new("L", (w, h))
+    ImageDraw.Draw(m).rounded_rectangle([0, 0, w - 1, h - 1], 30, fill=255)
+    r.putalpha(m)
+    ImageDraw.Draw(r).rounded_rectangle([0, 0, w - 1, h - 1], 30, outline=(250, 206, 96), width=7)
+    return add_glow(r, (255, 190, 70), 22, 0.6)
+
+
+@lru_cache(None)
+def snowflake(size, color):
+    s = size * 3
+    img = Image.new("RGBA", (s, s))
+    d = ImageDraw.Draw(img)
+    c, lw = s / 2, max(3, s // 14)
+    for k in range(6):
+        a = k * math.pi / 3
+        ex, ey = c + math.cos(a) * c * 0.92, c + math.sin(a) * c * 0.92
+        d.line([(c, c), (ex, ey)], fill=color, width=lw)
+        for f in (0.45, 0.7):
+            bx, by = c + math.cos(a) * c * f, c + math.sin(a) * c * f
+            for side in (-1, 1):
+                b = a + side * 0.75
+                L = c * (0.32 if f < 0.6 else 0.24)
+                d.line([(bx, by), (bx + math.cos(b) * L, by + math.sin(b) * L)], fill=color, width=lw)
+    return img.resize((size, size), Image.LANCZOS)
+
+
+# ------------------------------------------------------------------ background
+def make_bg():
+    yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
+    r = np.sqrt(((xx - W / 2) / W) ** 2 + ((yy - H * 0.42) / H) ** 2 * 0.6)
+    k = np.clip(r / 0.75, 0, 1)[..., None]
+    bg = np.array((20, 30, 72), np.float32) * (1 - k) + np.array((4, 6, 16), np.float32) * k
+    img = Image.fromarray(bg.astype(np.uint8)).convert("RGBA")
+    d = ImageDraw.Draw(img, "RGBA")
+    for y in range(18, H, 48):                     # dot grid like the posters
+        for x in range(18, W, 48):
+            d.ellipse([x - 1.6, y - 1.6, x + 1.6, y + 1.6], fill=(200, 210, 235, 90))
+    return img
+
+
+BG = None
+FLAKES = [  # x, y, size, colour, phase
+    (95, 300, 84, BLUE, 0.0), (985, 260, 70, WHITE, 1.3), (1005, 1545, 80, BLUE, 2.1),
+    (75, 1520, 60, WHITE, 3.2), (150, 1750, 50, BLUE, 4.0), (950, 1860, 56, WHITE, 5.1)]
+SNOW = np.column_stack([rng.uniform(0, W, 70), rng.uniform(0, H, 70),
+                        rng.uniform(1.5, 4.5, 70), rng.uniform(40, 110, 70), rng.uniform(0, 6.3, 70)])
+
+
+def background(t):
+    img = BG.copy()
+    for x, y, s, c, ph in FLAKES:
+        f = snowflake(s, c).rotate(t * 12 + ph * 40, Image.BICUBIC)
+        img.alpha_composite(f, (int(x - f.width / 2), int(y - f.height / 2 + math.sin(t * 1.2 + ph) * 12)))
+    d = ImageDraw.Draw(img, "RGBA")
+    for x, y, r, v, ph in SNOW:
+        yy = (y + v * t) % (H + 20) - 10
+        xx = x + math.sin(t + ph) * 18
+        d.ellipse([xx - r, yy - r, xx + r, yy + r], fill=(255, 255, 255, 110))
+    return img
+
+
+# ------------------------------------------------------------------ animation
+def show(canvas, spr, cx, cy, t, t_in, t_out=None, anim="rise", dur=0.45, out_dur=0.3, scale=1.0):
+    """Place a sprite centred on (cx, cy), animated in at t_in and out at t_out."""
+    if t < t_in or spr is None:
+        return
+    p = (t - t_in) / dur
+    q = ease_in_out((t - t_out) / out_dur) if t_out is not None and t > t_out else 0.0
+    if q >= 1:
+        return
+    e = ease_out(p)
+    alpha, dy = 1 - q, -50 * q
+    if scale != 1.0:
+        spr = spr.resize((int(spr.width * scale), int(spr.height * scale)), Image.LANCZOS)
+    w, h = spr.size
+    x0, y0 = cx - w / 2, cy - h / 2 + dy
+    if anim == "rise":                            # slides up from behind a mask line
+        off = int((1 - e) * h * 0.9)
+        if off >= h:
+            return
+        spr = spr.crop((0, 0, w, h - off))
+        y0 += off
+        alpha *= clamp(p * 2.5)
+    elif anim == "fade":
+        alpha *= e
+        y0 += (1 - e) * 40
+    elif anim == "pop":
+        s = 0.55 + 0.45 * ease_back(p)
+        spr = spr.resize((max(1, int(w * s)), max(1, int(h * s))), Image.LANCZOS)
+        x0, y0 = cx - spr.width / 2, cy - spr.height / 2 + dy
+        alpha *= clamp(p * 3)
+    elif anim == "wipe":                          # neon write-on, left to right
+        cut = int(w * ease_in_out(p))
+        if cut <= 0:
+            return
+        spr = spr.crop((0, 0, cut, h))
+        if p < 1.2:                               # neon flicker as it powers up
+            alpha *= 0.55 + 0.45 * (math.sin(t * 90) > -0.3)
+    elif anim == "unfold":
+        sx = max(0.02, ease_out(p))
+        spr = spr.resize((max(1, int(w * sx)), h), Image.LANCZOS)
+        x0 = cx - spr.width / 2
+        alpha *= clamp(p * 3)
+    spr = with_alpha(spr, alpha)
+    canvas.paste(spr, (int(x0), int(y0)), spr)
+
+
+def stagger(canvas, txt, path, size, color, weight, tracking, cy, t, t_in, t_out=None, step=0.035):
+    """Letters drop in one after another (the blue tracked headings)."""
+    f = font(path, size, weight)
+    widths = [f.getlength(c) for c in txt]
+    total = sum(widths) + tracking * (len(txt) - 1)
+    x = W / 2 - total / 2
+    for i, (c, w) in enumerate(zip(txt, widths)):
+        if c != " ":
+            spr = text(c, path, size, color, weight)
+            ci = t_in + i * step
+            if t >= ci:
+                e = ease_out((t - ci) / 0.35)
+                q = ease_in_out((t - t_out) / 0.3) if t_out is not None and t > t_out else 0
+                a = clamp((t - ci) / 0.2) * (1 - q)
+                y = cy - spr.height / 2 - (1 - e) * 30 - 50 * q
+                if a > 0:
+                    s = with_alpha(spr, a)
+                    canvas.paste(s, (int(x + (w - spr.width) / 2), int(y)), s)
+        x += w + tracking
+
+
+def socials(canvas, t, cy=1650):
+    a = ease_out((t - 0.8) / 0.6)
+    if a <= 0:
+        return
+    if t > LENGTH - 0.6:
+        a *= clamp((LENGTH - t) / 0.6)
+    ig = text("@clownsandjestersnightclub", MONT, 29, WHITE, "SemiBold")
+    tk = text("@jestersnightclub87", MONT, 29, WHITE, "SemiBold")
+    icon = 32
+    row = Image.new("RGBA", (icon + 12 + ig.width + 44 + icon + 12 + tk.width, 60))
+    d = ImageDraw.Draw(row)
+    y0 = (60 - icon) // 2
+    d.rounded_rectangle([1, y0, icon - 1, y0 + icon - 2], 11, outline=WHITE, width=4)
+    d.ellipse([icon / 2 - 9, y0 + icon / 2 - 10, icon / 2 + 9, y0 + icon / 2 + 8], outline=WHITE, width=4)
+    d.ellipse([icon - 12, y0 + 5, icon - 7, y0 + 10], fill=WHITE)
+    row.alpha_composite(ig, (icon + 12, (60 - ig.height) // 2))
+    x = icon + 12 + ig.width + 44
+    note = text("♪", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 40)
+    row.alpha_composite(note, (x + (icon - note.width) // 2, (60 - note.height) // 2))
+    row.alpha_composite(tk, (x + icon + 12, (60 - tk.height) // 2))
+    if row.width > W - 160:
+        row = row.resize((W - 160, int(row.height * (W - 160) / row.width)), Image.LANCZOS)
+    row = with_alpha(row, a)
+    canvas.paste(row, (int(W / 2 - row.width / 2), int(cy - row.height / 2 + (1 - a) * 30)), row)
+
+
+# ------------------------------------------------------------------ scenes
+S2 = 8 * BEAT          # 3.87  winter wonderland
+S3 = DROP              # 7.74  gold card
+S4 = 24 * BEAT         # 11.61 book now
 
 
 def frame(t):
-    beat_i = int(t / BEAT)
-    since_beat = t - beat_i * BEAT
-    canvas_bg = None
+    canvas = background(t)
+    b = t / BEAT
+    pulse = max(0.0, 1 - (b - math.floor(b)) / 0.5) if t >= DROP else 0.0
 
-    if t < DROP:
-        # ---------------------------------------------- quick word slams
-        idx = min(beat_i, 15)
-        _, word, bg, col = WORDS[idx]
-        stop = t >= DROP - BEAT / 2
-        if stop:
-            word, bg, col = "1", "black", GOLD
-            since_beat = t - (DROP - BEAT / 2)
-        base = BG[bg].copy()
-        if bg != "black":
-            base += beams(t, [RED, GOLD, GREEN, WHITE], 0.8)
-        canvas = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA")
-        if bg != "black":
-            snow_layer(t, canvas, 0.6)
-        if word == "❄":
-            timg = text_img("❄", 700, WHITE, "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-            place(canvas, timg, W / 2, H / 2, punch(t, beat_i * BEAT, 0.5), rot=since_beat * 90, glow=GOLD)
-        else:
-            path = FONT_I if idx % 3 == 1 else FONT
-            size = fit(word, path, W - 120, 520 if len(word) <= 4 else 380)
-            timg = text_img(word, size, col, path)
-            sc = punch(t, t - since_beat, 0.45)
-            shake = (rng.uniform(-14, 14), rng.uniform(-14, 14)) if since_beat < 0.08 else (0, 0)
-            place(canvas, timg, W / 2 + shake[0], H / 2 + shake[1], sc, glow=col if col != WHITE else RED)
-            if word in ("FRIDAY", "11TH", "DEC", "11.12"):
-                sub = text_img("JESTERS XMAS PARTY", 54, WHITE, FONT_M, tracking=10)
-                place(canvas, sub, W / 2, H / 2 + size * 0.75, alpha=0.9)
-        # strobe flash on every beat
-        flash = max(0.0, 1 - since_beat / 0.06) * (0.55 if not stop else 0.0)
-        out = np.asarray(canvas.convert("RGB"), np.float32)
-        if flash:
-            out = out * (1 - flash) + 255 * flash
-        # darken into the stop
-        if stop:
-            out *= max(0.0, 1 - (t - (DROP - BEAT / 2)) / (BEAT / 2)) ** 0.5
-        return np.clip(out, 0, 255).astype(np.uint8)
+    # logo: pops in big in the middle, glides up to the header and stays
+    e = ease_in_out((t - 0.7) / 0.7)
+    lw = int(400 - 140 * e + 8 * pulse)
+    ly = 760 - (760 - 300) * e
+    show(canvas, logo(lw), W / 2, ly, t, 0.05, None, "pop", dur=0.5)
 
-    # -------------------------------------------------- after the drop
-    td = t - DROP
-    pulse = max(0.0, 1 - since_beat / 0.25)            # brightness pump on each beat
-    base = BG["night"] * (0.85 + 0.25 * pulse)
-    base = base + bokeh_layer(t, 1 + 0.15 * pulse) + beams(t, [RED, GOLD, GREEN, GOLD, RED], 0.9 + 0.4 * pulse)
-    canvas = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8)).convert("RGBA")
-    snow_layer(t, canvas, 1.0)
+    # --- scene 1: Christmas Party
+    o = S2 - 0.35
+    stagger(canvas, "FRIDAY 11TH DECEMBER", MONT, 44, BLUE, "ExtraBold", 14, 520, t, 1.0, o)
+    show(canvas, text("CHRISTMAS", ANTON, 220), W / 2, 720, t, 1.3, o)
+    show(canvas, text("PARTY", ANTON, 220), W / 2, 950, t, 1.5, o + 0.05)
+    show(canvas, text("Deck the Balls", SCRIPT, 175, RED, glow=RED, glow_r=16, glow_s=1.1),
+         W / 2, 1220, t, 2.0, o + 0.1, "wipe", dur=0.8)
+    show(canvas, text("Santa’s Grotto · 100 Gold Card Giveaway · Goodies", MONT, 36, WHITE, "Bold"),
+         W / 2, 1410, t, 2.9, o + 0.1, "fade")
 
-    if t < INFO_START:
-        # ---------------------------------------------- hero title card
-        s_j = 1 + 0.6 * (1 - ease_out(td / 0.35))
-        j = text_img("JESTERS", fit("JESTERS", FONT, W - 100, 300), WHITE, FONT,
-                     stroke=6, stroke_fill=RED)
-        place(canvas, j, W / 2, 640, s_j * (1 + 0.03 * pulse), glow=RED)
+    # --- scene 2: Winter Wonderland
+    o = S3 - 0.45
+    show(canvas, text("A WINTER WONDERLAND", ANTON, 108), W / 2, 520, t, S2, o)
+    show(canvas, text("awaits", SCRIPT, 165, RED, glow=RED, glow_r=14, glow_s=1.1),
+         W / 2, 655, t, S2 + 0.35, o, "wipe", dur=0.6)
+    if S2 + 0.6 <= t < S3:
+        z = 1 + 0.06 * (t - S2)
+        show(canvas, photo("photo_santa.png", 920, 368, z), W / 2, 960, t, S2 + 0.6, o, "fade", dur=0.5)
+        show(canvas, photo("photo_grotto.png", 440, 236, z), 300, 1310, t, S2 + 1.2, o + 0.05, "fade", dur=0.5)
+        show(canvas, photo("photo_bar.png", 440, 236, z), 780, 1310, t, S2 + 1.5, o + 0.1, "fade", dur=0.5)
 
-        if td > BEAT:
-            x = text_img("XMAS", 330, GOLD, FONT_I)
-            a = ease_out((td - BEAT) / 0.3)
-            place(canvas, x, W / 2 - (1 - a) * 600, 960, alpha=a, glow=GOLD)
-        if td > 2 * BEAT:
-            p = text_img("PARTY", 330, WHITE, FONT_I, stroke=5, stroke_fill=GREEN)
-            a = ease_out((td - 2 * BEAT) / 0.3)
-            place(canvas, p, W / 2 + (1 - a) * 600, 1260, alpha=a, glow=GREEN)
-        if td > 4 * BEAT:
-            a = ease_out((td - 4 * BEAT) / 0.3)
-            d = text_img("FRIDAY 11TH DECEMBER", 64, WHITE, FONT_M, tracking=8)
-            place(canvas, d, W / 2, 1530 + (1 - a) * 60, alpha=a)
-        out = np.asarray(canvas.convert("RGB"), np.float32)
-        flash = max(0.0, 1 - td / 0.25)                  # big white flash on the drop
-        out = out * (1 - flash) + 255 * flash
-        return np.clip(out, 0, 255).astype(np.uint8)
+    # --- scene 3 (drop): 100 Gold Card giveaway
+    o = S4 - 0.4
+    stagger(canvas, "UP FOR GRABS", MONT, 54, BLUE, "ExtraBold", 22, 510, t, S3, o)
+    if S3 <= t < S4:
+        n = int(round(100 * ease_out((t - S3 - 0.1) / 0.8)))
+        num = text(str(n), ANTON, 300, gold=True, glow=(255, 180, 60), glow_r=20, glow_s=0.5)
+        show(canvas, num, W / 2, 740, t, S3, o, "pop", dur=0.4, scale=1 + 0.04 * pulse)
+        card = asset("gold_card.png")
+        cp = ease_out((t - S3 - 0.3) / 0.7)
+        sweep = ((t - S3 - 1.0) % (4 * BEAT)) / (4 * BEAT * 0.6)
+        c = shine(card, sweep) if 0 < sweep < 1 else card
+        c = c.rotate((1 - cp) * 25 + math.sin(t * 2) * 1.5, Image.BICUBIC, expand=True)
+        show(canvas, c, W / 2 + (1 - cp) * 500, 1090 + math.sin(t * 2.4) * 8, t, S3 + 0.3, o, "fade", dur=0.5)
+        show(canvas, ribbon("GOLD CARD GIVEAWAY", 820), W / 2, 1420, t, S3 + 1.4, o + 0.05, "unfold", dur=0.5)
 
-    # -------------------------------------------------- end card / CTA
-    ti = t - INFO_START
-    a1 = ease_out(ti / 0.3)
-    top = text_img("JESTERS NIGHTCLUB", fit("JESTERS NIGHTCLUB", FONT, W - 140, 120), WHITE, FONT,
-                   stroke=3, stroke_fill=RED)
-    place(canvas, top, W / 2, 470, punch(t, INFO_START, 0.3), alpha=a1, glow=RED)
-    xp = text_img("XMAS PARTY", fit("XMAS PARTY", FONT_I, W - 160, 200), GOLD, FONT_I)
-    place(canvas, xp, W / 2, 680, alpha=a1, glow=GOLD)
+    # --- scene 4: Book now
+    stagger(canvas, "DON’T MISS OUT", MONT, 54, BLUE, "ExtraBold", 22, 500, t, S4)
+    if t >= S4:
+        sw = ((t - S4 - 0.6) % (4 * BEAT)) / (4 * BEAT * 0.6)
+        for word, y, d in (("BOOK", 715, 0.15), ("NOW", 960, 0.3)):
+            spr = text(word, ANTON, 280, gold=True, glow=(255, 180, 60), glow_r=20, glow_s=0.45)
+            if 0 < sw < 1:
+                spr = shine(spr, sw)
+            show(canvas, spr, W / 2, y, t, S4 + d, None, "rise", scale=1 + 0.03 * pulse)
+        show(canvas, text("Christmas Party", MONT, 64, WHITE, "Bold"), W / 2, 1160, t, S4 + 0.6, None, "fade")
+        show(canvas, text("Friday 11th December", MONT, 68, BLUE, "Bold"), W / 2, 1245, t, S4 + 0.75, None, "fade")
+        show(canvas, ribbon("100 GOLD CARD GIVEAWAY", 960, size=100), W / 2, 1390, t, S4 + 1.0, None, "unfold", dur=0.5)
+        show(canvas, text("+ goodies for everyone with shots & cocktails", MONT, 34, WHITE, "SemiBold"),
+             W / 2, 1515, t, S4 + 1.3, None, "fade")
 
-    # date badge
-    if ti > BEAT:
-        a2 = ease_out((ti - BEAT) / 0.3)
-        badge = Image.new("RGBA", (620, 420))
-        bd = ImageDraw.Draw(badge)
-        bd.rounded_rectangle([0, 0, 619, 419], 48, fill=RED + (235,), outline=GOLD + (255,), width=8)
-        f1 = text_img("FRIDAY", 80, WHITE, FONT_M, tracking=12)
-        f2 = text_img("11", 250, WHITE, FONT)
-        f3 = text_img("DECEMBER", 70, GOLD, FONT_M, tracking=12)
-        badge.paste(f1, ((620 - f1.width) // 2, 34), f1)
-        badge.paste(f2, ((620 - f2.width) // 2, 135), f2)
-        badge.paste(f3, ((620 - f3.width) // 2, 420 - 34 - f3.height), f3)
-        place(canvas, badge, W / 2, 1080, 0.7 + 0.3 * a2 + 0.02 * pulse, alpha=a2)
-
-    if ti > 2 * BEAT:
-        a3 = ease_out((ti - 2 * BEAT) / 0.3)
-        cta = text_img("BOOK YOUR TABLE NOW", 66, WHITE, FONT, tracking=4)
-        place(canvas, cta, W / 2, 1430 + (1 - a3) * 50, alpha=a3)
-        lib = text_img("TICKETS • LINK IN BIO", 50, GOLD, FONT_M, tracking=8)
-        place(canvas, lib, W / 2, 1530 + (1 - a3) * 50, alpha=a3)
+    socials(canvas, t)
 
     out = np.asarray(canvas.convert("RGB"), np.float32)
-    fade = min(1.0, max(0.0, (LENGTH - t) / 0.6))     # fade to black at the end
-    return np.clip(out * fade, 0, 255).astype(np.uint8)
+    if t >= DROP:                                 # soft gold flash on the drop
+        f = max(0.0, 1 - (t - DROP) / 0.35) * 0.6
+        out = out * (1 - f) + np.array((255, 236, 190)) * f
+    if DROP - 0.25 < t < DROP:                    # dip into the stop before the drop
+        out *= 0.55 + 0.45 * (DROP - t) / 0.25
+    out *= clamp((LENGTH - t) / 0.6) if t > LENGTH - 0.6 else 1.0
+    out *= clamp(t / 0.25)                        # fade up from black
+    return np.clip(out, 0, 255).astype(np.uint8)
 
 
 def main():
+    global BG
     ap = argparse.ArgumentParser()
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--audio")
     ap.add_argument("--still", type=float, help="render one frame at this time to a PNG instead")
     a = ap.parse_args()
+    BG = make_bg()
 
     if a.still is not None:
         Image.fromarray(frame(a.still)).save(a.out)
