@@ -7,7 +7,10 @@ own promo graphics in assets/jesters/ref_*.png).
   * one continuous navy dot-grid background with drifting snowflakes; the
     logo and socials stay on screen, so scenes flow into each other
   * text animates in with masked rises, letter staggers, a neon write-on
-    and unfolding gold ribbons, then eases out before the next scene
+    and unfolding gold ribbons
+  * interactive feel: beat zoom-punches, drop shake, whip-pan transitions,
+    audio-reactive equaliser, and Instagram-style moments (a poll that gets
+    voted on, a tap on the gold card that bursts sparkles, BOOK NOW pressed)
 
 Scenes (beats of 0.484 s, drop at 7.74 s):
   0.0  Christmas Party - Friday 11th December - Deck the Balls
@@ -228,8 +231,10 @@ SNOW = np.column_stack([rng.uniform(0, W, 70), rng.uniform(0, H, 70),
 
 def background(t):
     img = BG.copy()
+    bounce = 1 + (0.22 if t >= DROP else 0.1) * max(0.0, 1 - ((t / BEAT) % 1) / 0.4)
     for x, y, s, c, ph in FLAKES:
         f = snowflake(s, c).rotate(t * 12 + ph * 40, Image.BICUBIC)
+        f = f.resize((int(f.width * bounce), int(f.height * bounce)), Image.BILINEAR)
         img.alpha_composite(f, (int(x - f.width / 2), int(y - f.height / 2 + math.sin(t * 1.2 + ph) * 12)))
     d = ImageDraw.Draw(img, "RGBA")
     for x, y, r, v, ph in SNOW:
@@ -332,77 +337,274 @@ def socials(canvas, t, cy=1650):
     canvas.paste(row, (int(W / 2 - row.width / 2), int(cy - row.height / 2 + (1 - a) * 30)), row)
 
 
+# ------------------------------------------------------------------ interactive layer
+EMOJI = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
+NAVY = (20, 30, 72)
+EQ = None                                         # per-frame spectrum, filled in main()
+
+
+def beat_pulse(t, width=0.45):
+    return max(0.0, 1 - ((t / BEAT) % 1) / width)
+
+
+@lru_cache(None)
+def emoji(ch, size):
+    f = ImageFont.truetype(EMOJI, 109)
+    img = Image.new("RGBA", (160, 160))
+    ImageDraw.Draw(img).text((10, 10), ch, font=f, embedded_color=True)
+    img = img.crop(img.getbbox())
+    return img.resize((size, int(img.height * size / img.width)), Image.LANCZOS)
+
+
+def spring(d, amount, start=-1):
+    """Press/pop spring: start=-1 dips first (button press), start=1 pops first."""
+    if d < 0 or d > 1.0:
+        return 1.0
+    return 1 + start * amount * math.exp(-d * 7) * math.cos(d * 17)
+
+
+def tap(canvas, x, y, t, tt):
+    """A finger-tap indicator: glides in, presses, sends out ripples."""
+    d = t - tt
+    if d < -0.45 or d > 0.7:
+        return
+    ov = Image.new("RGBA", canvas.size)
+    dr = ImageDraw.Draw(ov)
+    if d < 0:
+        e = ease_out((d + 0.45) / 0.45)
+        cx, cy, r, a = x + (1 - e) * 140, y + (1 - e) * 190, 36, e
+    else:
+        cx, cy = x, y
+        r = 36 - 10 * clamp(d / 0.08) + 10 * clamp((d - 0.08) / 0.15)
+        a = 1 - clamp((d - 0.3) / 0.4)
+        for k in range(2):                       # ripples
+            rd = d - k * 0.12
+            if 0 < rd < 0.55:
+                rr = 36 + rd / 0.55 * 150
+                dr.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(255, 255, 255, int(200 * (1 - rd / 0.55))), width=6)
+    dr.ellipse([cx - r - 6, cy - r - 6, cx + r + 6, cy + r + 6], fill=(255, 255, 255, int(70 * a)))
+    dr.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 255, 255, int(210 * a)))
+    canvas.alpha_composite(ov)
+
+
+def sparkles(canvas, x, y, t, tt, n=40, seed=0):
+    d = t - tt
+    if d < 0 or d > 1.1:
+        return
+    r = np.random.default_rng(seed)
+    ang, sp = r.uniform(0, 2 * math.pi, n), r.uniform(350, 1100, n)
+    size, spin = r.uniform(8, 22, n), r.uniform(-8, 8, n)
+    col = [(255, 220, 120), WHITE, (255, 190, 70), BLUE]
+    cidx = r.integers(0, 4, n)
+    ov = Image.new("RGBA", canvas.size)
+    dr = ImageDraw.Draw(ov)
+    drag = (1 - math.exp(-d * 3.5)) / 3.5
+    a = int(255 * (1 - d / 1.1) ** 1.3)
+    for i in range(n):
+        px = x + math.cos(ang[i]) * sp[i] * drag
+        py = y + math.sin(ang[i]) * sp[i] * drag + 500 * d * d
+        s, rot = size[i] * (1 - 0.5 * d), spin[i] * d
+        pts = []
+        for k in range(8):                        # 4-point star
+            rr = s if k % 2 == 0 else s * 0.3
+            th = rot + k * math.pi / 4
+            pts.append((px + math.cos(th) * rr, py + math.sin(th) * rr))
+        dr.polygon(pts, fill=col[cidx[i]] + (a,))
+    canvas.alpha_composite(ov)
+
+
+def poll(f):
+    """Instagram-style poll sticker; f is the vote animation 0..1 after the tap."""
+    w, h = 680, 330
+    img = Image.new("RGBA", (w, h))
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], 40, fill=(255, 255, 255, 250))
+    title = text("WHO’S COMING?", MONT, 46, NAVY, "ExtraBold")
+    img.alpha_composite(title, ((w - title.width) // 2, 34))
+    opts = [("JUST ME", "\U0001F64B", 0.28), ("THE WHOLE SQUAD", "\U0001F389", 1.0)]
+    for i, (label, em, share) in enumerate(opts):
+        y0 = 120 + i * 100
+        d.rounded_rectangle([30, y0, w - 30, y0 + 80], 40, fill=(234, 237, 246))
+        fw = int((w - 60) * share * ease_out(f))
+        if fw > 80:
+            bar = gradient_fill(Image.new("L", (fw, 80), 255), (255, 226, 140), (220, 160, 50)) if i else \
+                gradient_fill(Image.new("L", (fw, 80), 255), (190, 215, 250), (130, 175, 240))
+            m = Image.new("L", (fw, 80))
+            ImageDraw.Draw(m).rounded_rectangle([0, 0, fw - 1, 79], 40, fill=255)
+            bar.putalpha(m)
+            img.alpha_composite(bar, (30, y0))
+        lt = text(label, MONT, 36, NAVY, "Bold")
+        e = emoji(em, 46)
+        img.alpha_composite(e, (60, y0 + (80 - e.height) // 2))
+        img.alpha_composite(lt, (124, y0 + (80 - lt.height) // 2))
+        if i == 1 and f > 0.6:
+            ck = text("✓", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52, NAVY)
+            ck = with_alpha(ck, clamp((f - 0.6) / 0.3))
+            img.alpha_composite(ck, (w - 30 - 30 - ck.width, y0 + (80 - ck.height) // 2))
+    shadow = Image.new("RGBA", (w + 80, h + 80))
+    sa = Image.new("L", shadow.size)
+    ImageDraw.Draw(sa).rounded_rectangle([40, 52, w + 40, h + 52], 40, fill=150)
+    shadow.putalpha(sa.filter(ImageFilter.GaussianBlur(18)))
+    shadow.alpha_composite(img, (40, 40))
+    return shadow
+
+
+def eq_bars(canvas, t):
+    """Audio-reactive equaliser along the bottom edge, driven by the actual track."""
+    if EQ is None:
+        return
+    i = min(int(t * FPS), len(EQ) - 1)
+    bands = EQ[i]
+    n = len(bands)
+    bw, gap = 20, 10
+    x0 = (W - (n * bw + (n - 1) * gap)) / 2
+    ov = Image.new("RGBA", canvas.size)
+    dr = ImageDraw.Draw(ov)
+    fade = clamp(t / 0.6) * (clamp((LENGTH - t) / 0.6) if t > LENGTH - 0.6 else 1)
+    for k, v in enumerate(bands):
+        hgt = 8 + v * 120
+        x = x0 + k * (bw + gap)
+        c = GOLD_TOP if k % 2 == 0 else BLUE
+        dr.rounded_rectangle([x, 1905 - hgt, x + bw, 1905], 8, fill=c + (int(150 * fade),))
+    canvas.alpha_composite(ov)
+
+
+def load_eq(path, n_bands=26):
+    import wave
+    with wave.open(path) as w:
+        sr, ch = w.getframerate(), w.getnchannels()
+        x = np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32)
+    x = x.reshape(-1, ch).mean(1)
+    edges = np.geomspace(40, 12000, n_bands + 1)
+    freqs = np.fft.rfftfreq(2048, 1 / sr)
+    win = np.hanning(2048)
+    rows = []
+    for i in range(int(LENGTH * FPS)):
+        c = int(i / FPS * sr)
+        seg = x[max(0, c - 1024): c + 1024]
+        seg = np.pad(seg, (0, 2048 - len(seg)))
+        mag = np.abs(np.fft.rfft(seg * win))
+        rows.append([mag[(freqs >= a) & (freqs < b)].mean() if np.any((freqs >= a) & (freqs < b)) else 0
+                     for a, b in zip(edges[:-1], edges[1:])])
+    m = np.log1p(np.array(rows))
+    m = (m - np.percentile(m, 20, 0)) / (np.percentile(m, 99, 0) - np.percentile(m, 20, 0) + 1e-6)
+    return np.clip(m, 0, 1)
+
+
+def camera(img, t):
+    """Beat zoom-punches, a shake on the drop, and whip-pan transitions."""
+    s = 1 + 0.018 * beat_pulse(t, 0.3) * (t > 1.3) + (0.022 * beat_pulse(t, 0.3) if t >= DROP else 0)
+    if 0 <= t - DROP < 0.6:
+        s += 0.09 * math.exp(-(t - DROP) * 6)
+    dx = dy = 0
+    if 0 <= t - DROP < 0.35:
+        k = 1 - (t - DROP) / 0.35
+        dx, dy = math.sin(t * 95) * 22 * k, math.cos(t * 80) * 22 * k
+    if s > 1.001 or dx or dy:
+        cw, ch = W / s, H / s
+        x0, y0 = (W - cw) / 2 - dx, (H - ch) / 2 - dy
+        img = img.resize((W, H), Image.BILINEAR, box=(x0, y0, x0 + cw, y0 + ch))
+    a = np.asarray(img, np.float32)
+    for S in (S2, S4):                            # whip pans between scenes
+        u = (t - S) / 0.16
+        if -1 <= u <= 1:
+            shift = int(-W * 0.55 * (1 + u) ** 2) if u < 0 else int(W * 0.55 * (1 - u) ** 2)
+            a = np.roll(a, shift, axis=1)
+            k = int(10 + 150 * (1 - abs(u)))
+            c = np.cumsum(np.pad(a, ((0, 0), (k, 0), (0, 0)), mode="edge"), axis=1)
+            a = (c[:, k:] - c[:, :-k]) / k
+    return a
+
+
 # ------------------------------------------------------------------ scenes
 S2 = 8 * BEAT          # 3.87  winter wonderland
 S3 = DROP              # 7.74  gold card
 S4 = 24 * BEAT         # 11.61 book now
+T_POLL = S2 + 2.75     # tap the poll
+T_CARD = S3 + 2.3      # tap the gold card
+T_BOOK = S4 + 2.0      # tap BOOK NOW
 
 
 def frame(t):
     canvas = background(t)
-    b = t / BEAT
-    pulse = max(0.0, 1 - (b - math.floor(b)) / 0.5) if t >= DROP else 0.0
+    pulse = beat_pulse(t)
+    big = pulse if t >= DROP else 0.4 * pulse
 
-    # logo: pops in big in the middle, glides up to the header and stays
+    # logo: pops in big in the middle, glides up to the header and bounces on the beat
     e = ease_in_out((t - 0.7) / 0.7)
-    lw = int(400 - 140 * e + 8 * pulse)
-    ly = 760 - (760 - 300) * e
+    lw = int(330 - 100 * e + 10 * big)
+    ly = 760 - (760 - 290) * e
     show(canvas, logo(lw), W / 2, ly, t, 0.05, None, "pop", dur=0.5)
 
-    # --- scene 1: Christmas Party
-    o = S2 - 0.35
-    stagger(canvas, "FRIDAY 11TH DECEMBER", MONT, 44, BLUE, "ExtraBold", 14, 520, t, 1.0, o)
-    show(canvas, text("CHRISTMAS", ANTON, 220), W / 2, 720, t, 1.3, o)
-    show(canvas, text("PARTY", ANTON, 220), W / 2, 950, t, 1.5, o + 0.05)
-    show(canvas, text("Deck the Balls", SCRIPT, 175, RED, glow=RED, glow_r=16, glow_s=1.1),
-         W / 2, 1220, t, 2.0, o + 0.1, "wipe", dur=0.8)
-    show(canvas, text("Santa’s Grotto · 100 Gold Card Giveaway · Goodies", MONT, 36, WHITE, "Bold"),
-         W / 2, 1410, t, 2.9, o + 0.1, "fade")
+    # --- scene 1: Christmas Party (whips out at S2)
+    if t < S2:
+        stagger(canvas, "FRIDAY 11TH DECEMBER", MONT, 44, BLUE, "ExtraBold", 14, 520, t, 1.0)
+        show(canvas, text("CHRISTMAS", ANTON, 220), W / 2, 720, t, 1.3, scale=1 + 0.02 * big)
+        show(canvas, text("PARTY", ANTON, 220), W / 2, 950, t, 1.5, scale=1 + 0.02 * big)
+        show(canvas, text("Deck the Balls", SCRIPT, 175, RED, glow=RED, glow_r=16, glow_s=1.1 + 0.5 * pulse),
+             W / 2, 1220, t, 2.0, None, "wipe", dur=0.8)
+        show(canvas, text("Santa’s Grotto · 100 Gold Card Giveaway · Goodies", MONT, 36, WHITE, "Bold"),
+             W / 2, 1410, t, 2.9, None, "fade")
 
-    # --- scene 2: Winter Wonderland
-    o = S3 - 0.45
-    show(canvas, text("A WINTER WONDERLAND", ANTON, 108), W / 2, 520, t, S2, o)
-    show(canvas, text("awaits", SCRIPT, 165, RED, glow=RED, glow_r=14, glow_s=1.1),
-         W / 2, 655, t, S2 + 0.35, o, "wipe", dur=0.6)
-    if S2 + 0.6 <= t < S3:
+    # --- scene 2: Winter Wonderland + poll sticker (fades into the stop before the drop)
+    if S2 <= t < S3:
+        o = S3 - 0.45
+        show(canvas, text("A WINTER WONDERLAND", ANTON, 108), W / 2, 520, t, S2 + 0.05, o)
+        show(canvas, text("awaits", SCRIPT, 165, RED, glow=RED, glow_r=14, glow_s=1.1 + 0.5 * pulse),
+             W / 2, 655, t, S2 + 0.35, o, "wipe", dur=0.6)
         z = 1 + 0.06 * (t - S2)
-        show(canvas, photo("photo_santa.png", 920, 368, z), W / 2, 960, t, S2 + 0.6, o, "fade", dur=0.5)
-        show(canvas, photo("photo_grotto.png", 440, 236, z), 300, 1310, t, S2 + 1.2, o + 0.05, "fade", dur=0.5)
-        show(canvas, photo("photo_bar.png", 440, 236, z), 780, 1310, t, S2 + 1.5, o + 0.1, "fade", dur=0.5)
+        show(canvas, photo("photo_santa.png", 920, 368, z), W / 2, 950, t, S2 + 0.5, o, "pop", dur=0.5)
+        show(canvas, photo("photo_grotto.png", 440, 236, z), 300, 1290, t, S2 + 0.9, o + 0.05, "pop", dur=0.5)
+        show(canvas, photo("photo_bar.png", 440, 236, z), 780, 1290, t, S2 + 1.15, o + 0.1, "pop", dur=0.5)
+        if t >= S2 + 2.1:
+            p = poll(clamp((t - T_POLL) / 0.45)).rotate(3, Image.BICUBIC, expand=True)
+            show(canvas, p, W / 2, 1390, t, S2 + 2.1, o + 0.1, "pop", dur=0.4,
+                 scale=spring(t - T_POLL, 0.06))
+        tap(canvas, W / 2 + 120, 1500, t, T_POLL)
 
-    # --- scene 3 (drop): 100 Gold Card giveaway
-    o = S4 - 0.4
-    stagger(canvas, "UP FOR GRABS", MONT, 54, BLUE, "ExtraBold", 22, 510, t, S3, o)
+    # --- scene 3 (drop): 100 Gold Card giveaway, card gets tapped (whips out at S4)
     if S3 <= t < S4:
+        stagger(canvas, "UP FOR GRABS", MONT, 54, BLUE, "ExtraBold", 22, 510, t, S3)
         n = int(round(100 * ease_out((t - S3 - 0.1) / 0.8)))
         num = text(str(n), ANTON, 300, gold=True, glow=(255, 180, 60), glow_r=20, glow_s=0.5)
-        show(canvas, num, W / 2, 740, t, S3, o, "pop", dur=0.4, scale=1 + 0.04 * pulse)
+        show(canvas, num, W / 2, 740, t, S3, None, "pop", dur=0.4, scale=1 + 0.05 * pulse)
         card = asset("gold_card.png")
         cp = ease_out((t - S3 - 0.3) / 0.7)
         sweep = ((t - S3 - 1.0) % (4 * BEAT)) / (4 * BEAT * 0.6)
-        c = shine(card, sweep) if 0 < sweep < 1 else card
+        if 0 <= t - T_CARD < 0.5:
+            sweep = (t - T_CARD) / 0.5                # tap triggers a shine
+        c = shine(card, sweep, strength=0.9) if 0 < sweep < 1 else card
         c = c.rotate((1 - cp) * 25 + math.sin(t * 2) * 1.5, Image.BICUBIC, expand=True)
-        show(canvas, c, W / 2 + (1 - cp) * 500, 1090 + math.sin(t * 2.4) * 8, t, S3 + 0.3, o, "fade", dur=0.5)
-        show(canvas, ribbon("GOLD CARD GIVEAWAY", 820), W / 2, 1420, t, S3 + 1.4, o + 0.05, "unfold", dur=0.5)
+        show(canvas, c, W / 2 + (1 - cp) * 500, 1090 + math.sin(t * 2.4) * 8, t, S3 + 0.3, None, "fade", dur=0.5,
+             scale=spring(t - T_CARD, 0.12, start=1) * (1 + 0.02 * pulse))
+        show(canvas, ribbon("GOLD CARD GIVEAWAY", 820), W / 2, 1420, t, S3 + 1.4, None, "unfold", dur=0.5)
+        tap(canvas, W / 2 + 80, 1110, t, T_CARD)
+        sparkles(canvas, W / 2 + 80, 1100, t, T_CARD, 46, seed=1)
 
-    # --- scene 4: Book now
-    stagger(canvas, "DON’T MISS OUT", MONT, 54, BLUE, "ExtraBold", 22, 500, t, S4)
+    # --- scene 4: Book now, gets pressed
     if t >= S4:
+        stagger(canvas, "DON’T MISS OUT", MONT, 54, BLUE, "ExtraBold", 22, 500, t, S4 + 0.05)
         sw = ((t - S4 - 0.6) % (4 * BEAT)) / (4 * BEAT * 0.6)
+        press = spring(t - T_BOOK, 0.1)
         for word, y, d in (("BOOK", 715, 0.15), ("NOW", 960, 0.3)):
-            spr = text(word, ANTON, 280, gold=True, glow=(255, 180, 60), glow_r=20, glow_s=0.45)
+            spr = text(word, ANTON, 280, gold=True, glow=(255, 180, 60), glow_r=20, glow_s=0.45 + 0.4 * pulse)
             if 0 < sw < 1:
                 spr = shine(spr, sw)
-            show(canvas, spr, W / 2, y, t, S4 + d, None, "rise", scale=1 + 0.03 * pulse)
+            yy = 838 + (y - 838) * press
+            show(canvas, spr, W / 2, yy, t, S4 + d, None, "rise", scale=(1 + 0.03 * pulse) * press)
         show(canvas, text("Christmas Party", MONT, 64, WHITE, "Bold"), W / 2, 1160, t, S4 + 0.6, None, "fade")
         show(canvas, text("Friday 11th December", MONT, 68, BLUE, "Bold"), W / 2, 1245, t, S4 + 0.75, None, "fade")
-        show(canvas, ribbon("100 GOLD CARD GIVEAWAY", 960, size=100), W / 2, 1390, t, S4 + 1.0, None, "unfold", dur=0.5)
+        show(canvas, ribbon("100 GOLD CARD GIVEAWAY", 960, size=100), W / 2, 1390, t, S4 + 1.0, None, "unfold",
+             dur=0.5, scale=1 + 0.015 * pulse)
         show(canvas, text("+ goodies for everyone with shots & cocktails", MONT, 34, WHITE, "SemiBold"),
              W / 2, 1515, t, S4 + 1.3, None, "fade")
+        tap(canvas, W / 2 + 40, 860, t, T_BOOK)
+        sparkles(canvas, W / 2, 840, t, T_BOOK + 0.05, 60, seed=2)
 
     socials(canvas, t)
+    eq_bars(canvas, t)
 
-    out = np.asarray(canvas.convert("RGB"), np.float32)
+    out = camera(canvas.convert("RGB"), t)
     if t >= DROP:                                 # soft gold flash on the drop
         f = max(0.0, 1 - (t - DROP) / 0.35) * 0.6
         out = out * (1 - f) + np.array((255, 236, 190)) * f
@@ -414,13 +616,15 @@ def frame(t):
 
 
 def main():
-    global BG
+    global BG, EQ
     ap = argparse.ArgumentParser()
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--audio")
     ap.add_argument("--still", type=float, help="render one frame at this time to a PNG instead")
     a = ap.parse_args()
     BG = make_bg()
+    if a.audio:
+        EQ = load_eq(a.audio)
 
     if a.still is not None:
         Image.fromarray(frame(a.still)).save(a.out)
