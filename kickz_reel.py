@@ -23,9 +23,10 @@ LENGTH = 14.5
 BEAT = 60 / 124
 GREEN = (84, 255, 26)
 BLACK = (10, 10, 10)
-F_HEAD = "/usr/share/fonts/opentype/inter/InterDisplay-BlackItalic.otf"
-F_BOLD = "/usr/share/fonts/opentype/inter/Inter-Bold.otf"
-F_SEMI = "/usr/share/fonts/opentype/inter/Inter-SemiBoldItalic.otf"
+# Montserrat (SIL OFL) stands in for the brand font, Filson Pro Heavy.
+# Drop the Filson .otf files in assets/fonts and point these at them to switch.
+F_HEAD = "assets/fonts/Montserrat-BlackItalic.ttf"
+F_BOLD = "assets/fonts/Montserrat-ExtraBold.ttf"
 
 
 def font(path, size):
@@ -116,8 +117,15 @@ def brush_box(w, h, seed):
     return im, pad
 
 
-def caption(text, size=150, seed=0):
-    f = font(F_HEAD, size)
+def fit(text, path, size, max_w):
+    """Largest font size <= size whose rendered text fits in max_w pixels."""
+    while size > 20 and font(path, size).getlength(text) > max_w:
+        size -= 2
+    return font(path, size)
+
+
+def caption(text, size=150, seed=0, max_w=880):
+    f = fit(text, F_HEAD, size, max_w)
     l, t, r, b = f.getbbox(text)
     tw, th = r - l, b - t
     box, pad = brush_box(tw + 70, int(th * 1.45), seed)
@@ -198,7 +206,7 @@ class Reel:
         self.shots = [(s, e, cover(load(n), fx, fy, 1.3), z0, z1, caption(c, 150, i), cy)
                       for i, (s, e, n, fx, fy, z0, z1, c, cy) in enumerate(SHOTS)]
         self.cards = []
-        ft = font(F_HEAD, 46)
+        ft = fit("INSPIRE.  DEVELOP.  ACHIEVE.", F_HEAD, 46, 860)
         words = ["INSPIRE.", "DEVELOP.", "ACHIEVE."]
         for i, (st, e, n, fx, fy, word) in enumerate(CARDS):
             line = "  ".join(words)
@@ -208,14 +216,14 @@ class Reel:
                 if j < 2:
                     cols += [(255, 255, 255)] * 2
             tag = text_img(line, ft, cols, spacing=8)
-            self.cards.append((st, e, cover(load(n), fx, fy, 1.3), caption(word, 190, 20 + i), tag))
+            self.cards.append((st, e, cover(load(n), fx, fy, 1.3), caption(word, 190, 20 + i, max_w=780), tag))
         g = np.zeros((H, W, 4), np.uint8)                   # bottom fade for the tagline
         g[..., 3] = (np.clip((np.linspace(0, 1, H) - 0.62) / 0.38, 0, 1) ** 1.4 * 200).astype(np.uint8)[:, None]
         self.bottom_fade = Image.fromarray(g)
         self.bottle = cover(load(BOTTLE[2]), 0.5, 0.5, 1.3)
         self.bottle_cap = caption("JOIN THE SQUAD", 120, 9)
         # intro hook
-        f = font(F_HEAD, 104)
+        f = fit("PLAYERS FALL IN", F_HEAD, 104, 960)
         self.hook = [text_img("WHERE YOUNG", f, (255, 255, 255)),
                      text_img("PLAYERS FALL IN", f, (255, 255, 255)),
                      caption("LOVE WITH FOOTBALL", 82, 3)]
@@ -227,12 +235,12 @@ class Reel:
         y = np.linspace(0, 1, H)[:, None, None]
         glow = np.exp(-((y - 0.42) ** 2) / 0.02) * np.array(GREEN) * 0.10
         self.outro_bg = Image.fromarray(np.clip(a + glow, 0, 255).astype(np.uint8)).convert("RGBA")
-        self.ready = [text_img("READY TO", font(F_HEAD, 150), (255, 255, 255)),
-                      caption("PLAY?", 230, 40)]
+        self.ready = [text_img("READY TO", fit("READY TO", F_HEAD, 150, 900), (255, 255, 255)),
+                      caption("PLAY?", 230, 40, max_w=640)]
         self.out_logo = self.logo.resize((940, int(940 * self.logo.height / self.logo.width)), Image.LANCZOS)
-        ft = font(F_HEAD, 48)
+        ft = fit("INSPIRE.  DEVELOP.  ACHIEVE.", F_HEAD, 48, 780)
         self.tag = text_img("INSPIRE.  DEVELOP.  ACHIEVE.", ft, (255, 255, 255), spacing=6)
-        fp = font(F_HEAD, 50)
+        fp = fit("MEGA KICKZ", F_HEAD, 50, 380)
         self.pills = []
         for t in ["MINI KICKZ", "MEGA KICKZ", "DAY CAMPS", "PARTIES"]:
             l, tp, r, b = fp.getbbox(t)
@@ -243,7 +251,7 @@ class Reel:
                                 fill=(255, 255, 255, 18))
             d.text(((pw - (r - l)) / 2 - l, (ph - (b - tp)) / 2 - tp), t, font=fp, fill=(255, 255, 255))
             self.pills.append(im)
-        fb = font(F_HEAD, 84)
+        fb = fit("BOOK NOW", F_HEAD, 84, 600)
         l, tp, r, b = fb.getbbox("BOOK NOW")
         bw, bh = r - l + 140, 150
         im = Image.new("RGBA", (bw, bh), (0, 0, 0, 0))
@@ -251,7 +259,7 @@ class Reel:
         d.rounded_rectangle((0, 0, bw - 1, bh - 1), radius=75, fill=GREEN + (255,))
         d.text(((bw - (r - l)) / 2 - l, (bh - (b - tp)) / 2 - tp), "BOOK NOW", font=fb, fill=BLACK)
         self.book = im
-        self.web = text_img("www.1sttouchfootballkickz.co.uk", font(F_BOLD, 46), (255, 255, 255))
+        self.web = text_img("www.1sttouchfootballkickz.co.uk", fit("www.1sttouchfootballkickz.co.uk", F_BOLD, 46, 940), (255, 255, 255))
 
     # ------------------------------------------------------------ sections
     def intro(self, t):
@@ -335,7 +343,7 @@ class Reel:
         if k > 0:
             paste_scaled(fr, self.tag, W / 2, 900 + 30 * (1 - ease_out(k)), alpha=ease_out(k))
             d = ImageDraw.Draw(fr)
-            L = 150 * ease_out(k)
+            L = max(0, min(150, (W - self.tag.width) / 2 - 50)) * ease_out(k)
             for side in (-1, 1):
                 x = W / 2 + side * (self.tag.width / 2 + 10)
                 d.line([(x, 902), (x + side * L, 902)], fill=GREEN, width=5)
@@ -371,7 +379,7 @@ class Reel:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("-o", "--out", default="output/kickz_reel_v2.mp4")
+    ap.add_argument("-o", "--out", default="output/kickz_reel_v3.mp4")
     ap.add_argument("--still", type=float, nargs="*", help="write PNG stills at these times instead")
     a = ap.parse_args()
     reel = Reel()
