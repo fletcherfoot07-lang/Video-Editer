@@ -3,7 +3,8 @@
 Removes every mention of Jack Plummer / Jack Plummer Coaching (Nick from
 GolfWithOcaz is now the only guest), trims mic-check chatter and fluffed
 takes, and joins everything with short equal-power crossfades so the cuts
-are inaudible.
+are inaudible. Long pauses are tightened and original synthesized sound
+effects (podcast_sfx.py) are layered in.
 
 Usage: python podcast_edit.py [src_dir] [out_dir]
 """
@@ -12,6 +13,8 @@ import subprocess
 import sys
 
 import numpy as np
+
+from podcast_sfx import EFFECTS
 
 SR = 48000
 SRC = sys.argv[1] if len(sys.argv) > 1 else "podcast_src"
@@ -31,13 +34,13 @@ EDL = {
         #      "Two individuals carving their own paths ... entrepreneurship"
         (44.36, 48.34),  # we're talking the highs, the lows, the sacrifices, the grind,
         # cut: "building a business around family"
-        (50.03, 74.10),  # and what it really takes ... jump straight in + music tail
+        (50.03, 65.20),  # and what it really takes ... jump straight in + short music tail
     ],
     START: [
         # skip "don't talk for now"
-        (1.80, 76.94),   # riser, Fletch Media story, Harvey chat ... "So I've got"
+        (7.20, 76.94),   # tail of riser, Fletch Media story, Harvey chat ... "So I've got"
         # cut: "two guests at very different stages of their life. First up,"
-        (80.42, 93.90),  # someone who's 19 ... Nick, welcome to the show + sting
+        (80.42, 90.10),  # someone who's 19 ... Nick, welcome to the show + short sting
     ],
     OUTRO: [
         # skip mic check, countdown and false starts
@@ -47,11 +50,13 @@ EDL = {
         (56.66, 67.20),  # Exactly that Harvey ... take that first step.
         # cut: "Neither of them had it figured out ... part of the journey."
         (74.55, 76.70),  # So what did you think? Is the 9-5
-        (77.40, 89.69),  # long gone? ... show some love to
+        (77.40, 81.40),  # long gone? Let us know in the comments below.
+        (82.55, 89.69),  # If you enjoyed ... show some love to
         # cut: "both"
         (89.88, 90.12),  # Nick
         # cut: "and Jack" (keeps the 's' so it reads "Nick's socials")
-        (90.66, 94.10),  # socials, which should be in the description. Thanks again, Nick.
+        (90.66, 92.55),  # socials, which should be in the description.
+        (92.80, 94.10),  # Thanks again, Nick.
         # cut: retake "Thanks again Nick and Jack for coming on"
         (98.62, 101.40),  # I've been Fletcher and I've been Harvey
         # cut: fluffed "and this has been read-"
@@ -60,12 +65,43 @@ EDL = {
     ],
 }
 
+# --- pause tightening ------------------------------------------------------
+# Inside these source ranges, any pause longer than MAX_PAUSE is shortened to
+# KEEP_PAUSE. The intro (music bed, scripted VO), the opening riser and the
+# sting after "welcome to the show" are left untouched.
+PAUSE_RANGES = {START: [(9.6, 85.3)], OUTRO: [(18.4, 109.0)]}
+MAX_PAUSE = 0.50
+KEEP_PAUSE = 0.30
+SILENCE_MARGIN_DB = 9.0  # above the file's noise floor
+XF_PAUSE = 0.04
+
+# --- sound effects ---------------------------------------------------------
+# (file, source time in seconds, effect, gain dB, alignment)
+#   alignment: "start" = effect starts at time, "end" = effect ends there,
+#   "center" = effect is centred on it. Times are in the ORIGINAL recordings
+#   and are mapped through every cut automatically.
+SFX = [
+    (INTRO, 9.86, "swell", -15, "end"),     # build into "Welcome back"
+    (INTRO, 9.86, "boom", -13, "start"),
+    (INTRO, 25.30, "whoosh", -15, "center"),  # into Nick's YouTube clip
+    (INTRO, 62.62, "swell", -19, "end"),    # "...jump straight in"
+    (INTRO, 62.66, "boom", -9, "start"),
+    (START, 17.45, "cash", -15, "start"),   # "...and paid me for it"
+    (START, 32.30, "ticks", -19, "start"),  # "editing till 2am"
+    (START, 41.22, "horn", -19, "start"),   # "you even missed my birthday"
+    (OUTRO, 81.15, "pop", -14, "start"),    # "let us know in the comments below"
+    (OUTRO, 85.52, "pop", -18, "start"),    # "give us a follow"
+    (OUTRO, 108.42, "boom", -11, "start"),  # "Peace."
+]
+JUNCTION_SFX_DB = -14  # whoosh across the opening -> outro join
+
 # crossfade length per join (seconds); tight ones for mid-phrase cuts
 XF_DEFAULT = 0.08
 XF_TIGHT = 0.012
-TIGHT_JOINS = {(OUTRO, 4), (OUTRO, 5)}  # joins into "Nick" and into "socials"
+TIGHT_JOINS = {(OUTRO, 5), (OUTRO, 6)}  # joins into "Nick" and into "socials"
 XF_MUSIC = 0.15  # intro has a music bed under the voice
 GAP_BETWEEN_PARTS = 0.6
+INTRO_OPENING_OVERLAP = 0.7  # intro music tail overlaps the opening riser
 TARGET_LUFS = -16.0
 
 
@@ -95,23 +131,116 @@ def fade(x, fin=0.03, fout=0.03):
     return x
 
 
+def find_pauses(audio, name):
+    """Return [(s, e)] source-second spans to REMOVE from long pauses."""
+    if name not in PAUSE_RANGES:
+        return []
+    mono = audio.mean(axis=1)
+    hop = int(0.02 * SR)
+    rms = np.sqrt(np.convolve(mono ** 2, np.ones(hop) / hop, "same")[::hop])
+    db = 20 * np.log10(rms + 1e-9)
+    # quiet only if the whole surrounding 100 ms is quiet
+    db_s = np.array([db[max(0, i - 2):i + 3].max() for i in range(len(db))])
+    cuts = []
+    for a, b in PAUSE_RANGES[name]:
+        ia, ib = int(a / 0.02), int(b / 0.02)
+        floor = np.percentile(db[ia:ib], 10)
+        quiet = db_s[ia:ib] < floor + SILENCE_MARGIN_DB
+        i = 0
+        while i < len(quiet):
+            if quiet[i]:
+                j = i
+                while j < len(quiet) and quiet[j]:
+                    j += 1
+                ps, pe = (ia + i) * 0.02, (ia + j) * 0.02
+                if pe - ps > MAX_PAUSE:
+                    pad = KEEP_PAUSE / 2
+                    cuts.append((ps + pad, pe - pad))
+                i = j
+            else:
+                i += 1
+    return cuts
+
+
+def subtract(segs, cuts):
+    out = []
+    for s, e in segs:
+        pieces = [(s, e, False)]
+        for cs, ce in cuts:
+            nxt = []
+            for ps, pe, _ in pieces:
+                if ce <= ps or cs >= pe:
+                    nxt.append((ps, pe, _))
+                else:
+                    if cs > ps:
+                        nxt.append((ps, cs, _))
+                    if ce < pe:
+                        nxt.append((ce, pe, True))
+            pieces = nxt
+        out.extend(pieces)
+    return out
+
+
 def build_part(name):
+    """Returns (audio, chunks) where chunks = [(src_s, src_e, out_s)]."""
     audio = load(os.path.join(SRC, name))
-    out = None
-    for i, (s, e) in enumerate(EDL[name]):
+    pauses = find_pauses(audio, name)
+    pieces = subtract(EDL[name], pauses)
+    saved = sum(e - s for s, e in pauses)
+    print(f"  {name}: tightened {len(pauses)} pauses, saved {saved:.1f}s")
+
+    # index of the EDL segment each piece came from, to pick crossfades
+    def edl_index(t):
+        for i, (s, e) in enumerate(EDL[name]):
+            if s <= t < e:
+                return i
+        return -1
+
+    out, chunks = None, []
+    for k, (s, e, after_pause) in enumerate(pieces):
         seg = audio[int(s * SR):int(e * SR)]
         if out is None:
             out = seg
+            chunks.append((s, e, 0.0))
             continue
-        if (name, i) in TIGHT_JOINS:
+        if after_pause:
+            xf = XF_PAUSE
+        elif (name, edl_index(s)) in TIGHT_JOINS:
             xf = XF_TIGHT
         elif name == INTRO:
             xf = XF_MUSIC
         else:
             xf = XF_DEFAULT
+        n = min(int(xf * SR), len(out), len(seg))
+        chunks.append((s, e, (len(out) - n) / SR))
         out = crossfade(out, seg, xf)
-    fout = 0.8 if name != START else 0.4
-    return fade(out, fin=0.05, fout=fout)
+    fin = 0.3 if name == START else 0.05
+    fout = {INTRO: 1.0, START: 0.6}.get(name, 0.8)
+    out = fade(out, fin=fin, fout=fout)
+
+    for f, t, fx, gain, align in SFX:
+        if f == name:
+            mix_sfx(out, map_time(chunks, t), fx, gain, align)
+    return out
+
+
+def map_time(chunks, t):
+    for s, e, o in chunks:
+        if s <= t < e:
+            return o + (t - s)
+    for s, e, o in chunks:  # time was cut out: snap to next kept audio
+        if s >= t:
+            return o
+    return chunks[-1][2] + chunks[-1][1] - chunks[-1][0]
+
+
+def mix_sfx(buf, t, fx, gain_db, align):
+    x = EFFECTS[fx]() * (10 ** (gain_db / 20))
+    n = len(x)
+    start = int(t * SR) - {"start": 0, "end": n, "center": n // 2}[align]
+    a, b = max(0, start), min(len(buf), start + n)
+    if b > a:
+        buf[a:b] += x[a - start:b - start]
 
 
 def write_wav(x, path):
@@ -151,7 +280,13 @@ def main():
         print(f"{label}: {len(parts[-1]) / SR:.1f}s")
 
     gap = np.zeros((int(GAP_BETWEEN_PARTS * SR), 2), np.float32)
-    full = np.concatenate([parts[0], parts[1], gap, parts[2]])
+    ov = int(INTRO_OPENING_OVERLAP * SR)
+    head = np.concatenate([parts[0], np.zeros((len(parts[1]) - ov, 2), np.float32)])
+    head[len(parts[0]) - ov:] += parts[1]
+    full = np.concatenate([head, gap, parts[2]])
+    # whoosh bridging the opening -> outro join
+    mix_sfx(full, (len(head) + len(gap) / 2) / SR,
+            "whoosh", JUNCTION_SFX_DB, "center")
     full_raw = os.path.join(tmp, "full.wav")
     write_wav(full, full_raw)
     loudnorm(full_raw, os.path.join(OUT, "podcast_edit_full.wav"), ["-c:a", "pcm_s24le"])
