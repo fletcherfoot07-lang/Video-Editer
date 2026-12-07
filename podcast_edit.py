@@ -1,5 +1,6 @@
 """Assemble the Redefining the Blueprint podcast from the raw recordings.
 
+Parts: corrected intro -> opening -> Nick interview -> outro.
 Removes every mention of Jack Plummer / Jack Plummer Coaching (Nick from
 GolfWithOcaz is now the only guest), trims mic-check chatter and fluffed
 takes, and joins everything with short equal-power crossfades so the cuts
@@ -17,30 +18,29 @@ import numpy as np
 from podcast_sfx import EFFECTS
 
 SR = 48000
-SRC = sys.argv[1] if len(sys.argv) > 1 else "podcast_src"
+SRC = sys.argv[1] if len(sys.argv) > 1 else "podcast_src_v2"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "output/podcast"
 
-INTRO = "Podcast intro Final.wav"
+INTRO = "Redefining the Blue print Intro Final.wav"
 START = "Podacst start 1.wav"
+INTERVIEW = "Nick Ocaz.Final(Interview).wav"
 OUTRO = "Podcast FF Outro Final.wav"
 
 # (start, end) seconds to KEEP from each file, in order. Each join is
 # crossfaded; cut points sit in pauses / low-energy dips found by analysis.
 EDL = {
     INTRO: [
-        # skip off-mic "wait, what? I'm dead" at the top
-        (2.50, 29.70),   # welcome ... joined by Nick from Golf with Ocaz + Nick clip
-        # cut: "And Jack from Jack Plummer Coaching" + Jack clip +
-        #      "Two individuals carving their own paths ... entrepreneurship"
-        (44.36, 48.34),  # we're talking the highs, the lows, the sacrifices, the grind,
-        # cut: "building a business around family"
-        (50.03, 65.20),  # and what it really takes ... jump straight in + short music tail
+        # corrected intro is already edited and mastered (no Jack); use it whole
+        (0.00, 46.05),
     ],
     START: [
         # skip "don't talk for now"
         (7.20, 76.94),   # tail of riser, Fletch Media story, Harvey chat ... "So I've got"
         # cut: "two guests at very different stages of their life. First up,"
         (80.42, 90.10),  # someone who's 19 ... Nick, welcome to the show + short sting
+    ],
+    INTERVIEW: [
+        (0.00, 207.13),  # full Nick Ocaz interview (no Jack mentions)
     ],
     OUTRO: [
         # skip mic check, countdown and false starts
@@ -69,7 +69,8 @@ EDL = {
 # Inside these source ranges, any pause longer than MAX_PAUSE is shortened to
 # KEEP_PAUSE. The intro (music bed, scripted VO), the opening riser and the
 # sting after "welcome to the show" are left untouched.
-PAUSE_RANGES = {START: [(9.6, 85.3)], OUTRO: [(18.4, 109.0)]}
+PAUSE_RANGES = {START: [(9.6, 85.3)], INTERVIEW: [(0.3, 206.9)],
+                OUTRO: [(18.4, 109.0)]}
 MAX_PAUSE = 0.50
 KEEP_PAUSE = 0.30
 SILENCE_MARGIN_DB = 9.0  # above the file's noise floor
@@ -81,19 +82,18 @@ XF_PAUSE = 0.04
 #   "center" = effect is centred on it. Times are in the ORIGINAL recordings
 #   and are mapped through every cut automatically.
 SFX = [
-    (INTRO, 9.86, "swell", -15, "end"),     # build into "Welcome back"
-    (INTRO, 9.86, "boom", -13, "start"),
-    (INTRO, 25.30, "whoosh", -15, "center"),  # into Nick's YouTube clip
-    (INTRO, 62.62, "swell", -19, "end"),    # "...jump straight in"
-    (INTRO, 62.66, "boom", -9, "start"),
+    # (the corrected intro already has its own hits/whoosh, so none added)
     (START, 17.45, "cash", -15, "start"),   # "...and paid me for it"
     (START, 32.30, "ticks", -19, "start"),  # "editing till 2am"
     (START, 41.22, "horn", -19, "start"),   # "you even missed my birthday"
+    (INTERVIEW, 16.04, "whoosh_down", -17, "end"),  # "let's go right back to the beginning"
+    (INTERVIEW, 98.12, "cash", -16, "start"),  # "...how much money they're getting"
+    (INTERVIEW, 123.90, "tape_stop", -15, "start"),  # "Not a single one replied."
     (OUTRO, 81.15, "pop", -14, "start"),    # "let us know in the comments below"
     (OUTRO, 85.52, "pop", -18, "start"),    # "give us a follow"
     (OUTRO, 108.42, "boom", -11, "start"),  # "Peace."
 ]
-JUNCTION_SFX_DB = -14  # whoosh across the opening -> outro join
+JUNCTION_SFX_DB = -14  # whooshes across the part joins
 
 # crossfade length per join (seconds); tight ones for mid-phrase cuts
 XF_DEFAULT = 0.08
@@ -214,8 +214,8 @@ def build_part(name):
         n = min(int(xf * SR), len(out), len(seg))
         chunks.append((s, e, (len(out) - n) / SR))
         out = crossfade(out, seg, xf)
-    fin = 0.3 if name == START else 0.05
-    fout = {INTRO: 1.0, START: 0.6}.get(name, 0.8)
+    fin = {START: 0.3, INTERVIEW: 0.02}.get(name, 0.05)
+    fout = {INTRO: 0.3, START: 0.6, INTERVIEW: 0.25}.get(name, 0.8)
     out = fade(out, fin=fin, fout=fout)
 
     for f, t, fx, gain, align in SFX:
@@ -270,7 +270,8 @@ def main():
     tmp = os.path.join(OUT, "_tmp")
     os.makedirs(tmp, exist_ok=True)
     parts = []
-    for label, name in [("1_intro", INTRO), ("2_opening", START), ("3_outro", OUTRO)]:
+    for label, name in [("1_intro", INTRO), ("2_opening", START),
+                        ("3_interview", INTERVIEW), ("4_outro", OUTRO)]:
         raw_path = os.path.join(tmp, label + ".wav")
         write_wav(build_part(name), raw_path)
         # level-match each part on its own so the joins don't jump in volume
@@ -283,10 +284,12 @@ def main():
     ov = int(INTRO_OPENING_OVERLAP * SR)
     head = np.concatenate([parts[0], np.zeros((len(parts[1]) - ov, 2), np.float32)])
     head[len(parts[0]) - ov:] += parts[1]
-    full = np.concatenate([head, gap, parts[2]])
-    # whoosh bridging the opening -> outro join
-    mix_sfx(full, (len(head) + len(gap) / 2) / SR,
-            "whoosh", JUNCTION_SFX_DB, "center")
+    full = np.concatenate([head, gap, parts[2], gap, parts[3]])
+    # whooshes bridging opening -> interview and interview -> outro
+    j1 = len(head) + len(gap) / 2
+    j2 = len(head) + len(gap) + len(parts[2]) + len(gap) / 2
+    for j in (j1, j2):
+        mix_sfx(full, j / SR, "whoosh", JUNCTION_SFX_DB, "center")
     full_raw = os.path.join(tmp, "full.wav")
     write_wav(full, full_raw)
     loudnorm(full_raw, os.path.join(OUT, "podcast_edit_full.wav"), ["-c:a", "pcm_s24le"])
