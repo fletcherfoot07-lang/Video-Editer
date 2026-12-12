@@ -199,6 +199,9 @@ def main():
     ap.add_argument("--duration", type=float, default=0)
     ap.add_argument("--bars", type=int, default=48)
     ap.add_argument("--color", default="")
+    ap.add_argument("--music", default="", help="background music, looped and ducked under the voice")
+    ap.add_argument("--music-db", type=float, default=-21,
+                    help="music level in dB relative to its file (default -21); voice is normalised to -16 LUFS")
     ap.add_argument("--bg", default="", help="background colour as hex (default: blurred logo)")
     a = ap.parse_args()
 
@@ -234,7 +237,15 @@ def main():
         "ffmpeg", "-y", "-v", "error",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-",
         "-ss", str(a.start), *(["-t", str(a.duration)] if a.duration else []), "-i", a.audio,
-        "-map", "0:v", "-map", "1:a",
+        *(["-stream_loop", "-1", "-i", a.music,
+           "-filter_complex",
+           "[1:a]aformat=sample_rates=48000:channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,asplit[v][sc];"
+           f"[2:a]aformat=sample_rates=48000:channel_layouts=stereo,volume={a.music_db}dB,"
+           f"atrim=0:{n_frames / FPS:.3f},"
+           f"afade=t=out:st={max(0, n_frames / FPS - 3):.2f}:d=3[m];"
+           "[m][sc]sidechaincompress=threshold=0.05:ratio=3:attack=30:release=600[md];"
+           "[v][md]amix=inputs=2:normalize=0:duration=longest,alimiter=limit=0.89[a]",
+           "-map", "0:v", "-map", "[a]"] if a.music else ["-map", "0:v", "-map", "1:a"]),
         "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest", a.out,
     ], stdin=subprocess.PIPE)

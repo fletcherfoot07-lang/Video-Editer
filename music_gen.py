@@ -9,7 +9,7 @@ Every track has the same shape as the reference edit:
 
 Usage:
   python3 music_gen.py <style> out.wav [--length 12.5]
-  styles: phonk, house, trap, dnb, cinematic
+  styles: phonk, house, trap, dnb, cinematic, podcast (lo-fi bed for speech)
 
 It also prints JSON with the cut times (on the beat grid) and the hero time,
 which speed_ramp_edit.py takes via --cuts / --end.
@@ -237,7 +237,7 @@ class Track:
         st = np.stack([L, R], 1)[: int(self.length * SR)]
         st = np.tanh(st / (np.abs(st).max() + 1e-9) * 1.6)  # soft-clip "master"
         st /= np.abs(st).max() / 0.92
-        fade = int(0.6 * SR)
+        fade = int((2.5 if self.hero > self.length else 0.6) * SR)
         st[-fade:] *= np.linspace(1, 0, fade)[:, None]
         with wave.open(path, "wb") as w:
             w.setnchannels(2); w.setsampwidth(2); w.setframerate(SR)
@@ -427,7 +427,58 @@ def hardtechno(length):
     return T, T.cuts(1)
 
 
-STYLES = dict(driftphonk=driftphonk, hardtechno=hardtechno, phonk=phonk, house=house, trap=trap, dnb=dnb, cinematic=cinematic)
+def epiano(notes, dur):
+    """Soft electric-piano chord: sine + bell-like tine that decays faster."""
+    t = t_(dur)
+    x = np.zeros(len(t))
+    for n in notes:
+        f = midi(n)
+        x += np.sin(2 * np.pi * f * t + 0.6 * np.sin(2 * np.pi * f * t) * np.exp(-t * 6)) * np.exp(-t * 0.9)
+        x += 0.18 * np.sin(2 * np.pi * f * 4.0 * t) * np.exp(-t * 7)
+    trem = 1 + 0.12 * np.sin(2 * np.pi * 4.5 * t)
+    env = np.minimum(t / 0.006, 1) * np.minimum((dur - t) / 0.15, 1)
+    return lowpass(x * trem * env, 3500) * 0.06
+
+
+def podcast(length):
+    """Laid-back lo-fi bed to sit under speech: soft drums, warm chords, round bass.
+    No riser/impact; fades in and out so it can sit behind a voice for any length."""
+    T = Track(84, length)
+    T.hero = length + 10                                   # no hero section
+    root = 50                                              # D
+    # Dmaj9 - Bm9 - Gmaj7 - A7sus, voiced in the mid register
+    chords = [[0, 4, 7, 11, 14], [-3, 0, 4, 7, 11], [-7, -3, 0, 4, 9], [-5, 0, 2, 5, 9]]
+    bass = [0, -3, -7, -5]
+    bar_len = T.beat * 4
+    swing = T.step * 0.18
+    for at, s in T.steps(0, length):
+        bar = int(at / bar_len)
+        sw = swing if s % 2 else 0
+        if s in (0, 7, 10):
+            T.add("drums", lowpass(kick(0.3, 0.5), 1800), at, 0.75 if s == 0 else 0.5)
+        if s in (4, 12):
+            T.add("drums", lowpass(snare(0.35), 4500), at + sw, 0.32)
+        if s % 2 == 0 or s in (7, 15):
+            T.add("drums", lowpass(hat(), 9000), at + sw, 0.35 if s % 4 == 0 else 0.22)
+        if s == 0:
+            T.add("music", epiano([root + n for n in chords[bar % 4]], bar_len * 0.98), at, 1.0)
+            T.add("bass", lowpass(bass808(root - 24 + bass[bar % 4], T.beat * 2.6, drive=1.2), 400), at, 0.55)
+        if s == 10:
+            T.add("bass", lowpass(bass808(root - 24 + bass[bar % 4] + 7, T.beat * 1.4, drive=1.2), 400), at, 0.4)
+        if s in (6, 14) and bar % 2 == 1:                  # little melodic answer
+            top = root + 12 + chords[bar % 4][(s // 6) + 2]
+            T.add("music", bell(top, 1.2), at + sw, 0.35)
+    # vinyl crackle + hiss for warmth
+    n = len(T.bus["fx"])
+    crackle = (rng.random(n) > 0.9993) * rng.standard_normal(n) * 0.25
+    T.bus["fx"] += highpass(crackle + rng.standard_normal(n) * 0.002, 1500)
+    fi = int(1.5 * SR)
+    for k in T.bus:
+        T.bus[k][:fi] *= np.linspace(0, 1, fi) ** 2
+    return T, []
+
+
+STYLES = dict(podcast=podcast, driftphonk=driftphonk, hardtechno=hardtechno, phonk=phonk, house=house, trap=trap, dnb=dnb, cinematic=cinematic)
 
 
 def main():
