@@ -113,25 +113,27 @@ def fit_text(draw, text, path, max_w, size):
     return ImageFont.truetype(path, size)
 
 
-def wordmark_white(path, crop_left=0.0):
+def wordmark_white(path, crop_left=0.0, colour=(255, 255, 255)):
     """Dark-on-light wordmark -> white-on-transparent RGBA, trimmed to its ink.
     crop_left drops the left fraction of the image (e.g. a logo mark beside the text)."""
     im = Image.open(path).convert("L")
     im = im.crop((int(im.width * crop_left), 0, im.width, im.height))
     alpha = Image.eval(im, lambda v: 255 - v)
-    out = Image.new("RGBA", im.size, (255, 255, 255, 0))
+    out = Image.new("RGBA", im.size, (*colour, 0))
     out.putalpha(alpha)
     return out.crop(alpha.point(lambda v: 255 if v > 40 else 0).getbbox())
 
 
-def build_background(logo, W, H, title, subtitle, title_img=None, bg_colour=None):
+def build_background(logo, W, H, title, subtitle, title_img=None, bg_colour=None, text_colour=(255, 255, 255)):
     """Static layer: blurred logo fill (or a radial gradient of bg_colour) + text."""
     if bg_colour:
         yy, xx = np.mgrid[0:H, 0:W].astype(np.float32)
         r = np.sqrt(((xx - W / 2) / W) ** 2 + ((yy - H * 0.42) / H) ** 2) / 0.75
-        k = (1.45 - 0.9 * np.clip(r, 0, 1))[..., None]
+        light = sum(bg_colour) / 3 > 160
+        # Light backgrounds get only a faint edge falloff so they still read as the colour.
+        k = ((1.0 - 0.06 * np.clip(r, 0, 1) ** 2) if light else (1.45 - 0.9 * np.clip(r, 0, 1)))[..., None]
         bg = Image.fromarray(np.clip(np.array(bg_colour, np.float32) * k, 0, 255).astype(np.uint8))
-        return draw_titles(bg, W, H, title, subtitle, title_img)
+        return draw_titles(bg, W, H, title, subtitle, title_img, text_colour)
     lg = logo.convert("RGB")
     scale = max(W / lg.width, H / lg.height) * 1.15
     bg = lg.resize((int(lg.width * scale), int(lg.height * scale)), Image.LANCZOS)
@@ -140,10 +142,10 @@ def build_background(logo, W, H, title, subtitle, title_img=None, bg_colour=None
     bg = bg.filter(ImageFilter.GaussianBlur(60))
     shade = np.linspace(0.42, 0.22, H)[:, None, None]
     bg = Image.fromarray((np.asarray(bg, np.float32) * shade).astype(np.uint8))
-    return draw_titles(bg, W, H, title, subtitle, title_img)
+    return draw_titles(bg, W, H, title, subtitle, title_img, text_colour)
 
 
-def draw_titles(bg, W, H, title, subtitle, title_img):
+def draw_titles(bg, W, H, title, subtitle, title_img, text_colour=(255, 255, 255)):
     d = ImageDraw.Draw(bg)
     y = int(H * (0.07 if H > W else 0.06))
     if title_img is not None:
@@ -153,11 +155,11 @@ def draw_titles(bg, W, H, title, subtitle, title_img):
         y += ti.height + int(min(W, H) * 0.02)
     if title:
         f = fit_text(d, title, FONT_BOLD, W * 0.88, int(min(W, H) * 0.065))
-        d.text((W / 2, y), title, font=f, fill=(255, 255, 255), anchor="ma")
+        d.text((W / 2, y), title, font=f, fill=text_colour, anchor="ma")
         y += f.size * 1.3
     if subtitle:
         f = fit_text(d, subtitle, FONT_REG, W * 0.88, int(min(W, H) * 0.04))
-        d.text((W / 2, y), subtitle, font=f, fill=(225, 225, 225), anchor="ma")
+        d.text((W / 2, y), subtitle, font=f, fill=text_colour, anchor="ma")
     return bg
 
 
@@ -174,12 +176,13 @@ def logo_card(logo, size):
         card.putalpha(mask)
         ImageDraw.Draw(card).rounded_rectangle((0, 0, size - 1, size - 1), radius=size // 14,
                                                outline=(255, 255, 255, 70), width=max(2, size // 250))
-    pad = size // 10
+    pad = size // 5                                       # room for the blur to fade out fully
+    off, blur = size // 30, size // 20
     shadow = Image.new("RGBA", (size + 2 * pad, size + 2 * pad), (0, 0, 0, 0))
     sm = Image.new("L", shadow.size, 0)
-    ImageDraw.Draw(sm).rounded_rectangle((pad, pad + pad // 3, pad + size, pad + size + pad // 3),
+    ImageDraw.Draw(sm).rounded_rectangle((pad, pad + off, pad + size, pad + size + off),
                                          radius=size // 14, fill=150)
-    shadow.putalpha(sm.filter(ImageFilter.GaussianBlur(pad // 2)))
+    shadow.putalpha(sm.filter(ImageFilter.GaussianBlur(blur)))
     shadow.alpha_composite(card, (pad, pad))
     return shadow, pad
 
@@ -202,6 +205,7 @@ def main():
     ap.add_argument("--music", default="", help="background music, looped and ducked under the voice")
     ap.add_argument("--music-db", type=float, default=-21,
                     help="music level in dB relative to its file (default -21); voice is normalised to -16 LUFS")
+    ap.add_argument("--text-color", default="FFFFFF", help="title / wordmark colour as hex (default white)")
     ap.add_argument("--bg", default="", help="background colour as hex (default: blurred logo)")
     a = ap.parse_args()
 
@@ -215,9 +219,9 @@ def main():
     n_frames = len(levels)
     print(f"{n_frames} frames ({n_frames / FPS:.1f}s)", file=sys.stderr)
 
-    title_img = wordmark_white(a.title_image, a.title_image_crop) if a.title_image else None
+    title_img = wordmark_white(a.title_image, a.title_image_crop, hex_colour(a.text_color)) if a.title_image else None
     bg = build_background(logo, W, H, a.title, a.subtitle, title_img,
-                          hex_colour(a.bg) if a.bg else None)
+                          hex_colour(a.bg) if a.bg else None, hex_colour(a.text_color))
     side = min(W, H)
     has_text = bool(a.title or a.subtitle or title_img)
     if a.format == "vertical":
@@ -231,7 +235,10 @@ def main():
     slot = wave_w / a.bars
     bar_w = max(3, int(slot * 0.62))
     x0 = (W - wave_w) / 2
-    dim = tuple(int(c * 0.55) for c in colour)
+    # Quiet bars and the progress track are the bar colour faded toward the background.
+    base = hex_colour(a.bg) if a.bg else (20, 20, 20)
+    dim = tuple(int(c + (b - c) * 0.45) for c, b in zip(colour, base))
+    track = tuple(int(c + (b - c) * 0.75) for c, b in zip(colour, base))
 
     enc = subprocess.Popen([
         "ffmpeg", "-y", "-v", "error",
@@ -270,7 +277,7 @@ def main():
         # Progress bar along the bottom.
         py = H - int(side * 0.045)
         px0, px1 = int(W * 0.08), int(W * 0.92)
-        d.rounded_rectangle((px0, py - 3, px1, py + 3), radius=3, fill=(90, 90, 90))
+        d.rounded_rectangle((px0, py - 3, px1, py + 3), radius=3, fill=track)
         d.rounded_rectangle((px0, py - 3, px0 + int((px1 - px0) * (f + 1) / n_frames), py + 3),
                             radius=3, fill=colour)
         enc.stdin.write(frame.tobytes())
